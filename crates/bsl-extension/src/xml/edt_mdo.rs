@@ -197,7 +197,7 @@ pub fn parse_mdo_structure_xml(content: &str) -> Result<ObjectStructure> {
                     }
                     "dimensions" => field = Some(FieldBuild::new(FieldKind::Dimension)),
                     "resources" => field = Some(FieldBuild::new(FieldKind::Resource)),
-                    "addressingAttributes" => {
+                    "addressingAttributesOff" => {
                         field = Some(FieldBuild::new(FieldKind::AddressingAttribute));
                     }
                     "enumValues" => field = Some(FieldBuild::new(FieldKind::EnumValue)),

@@ -1402,7 +1402,7 @@ fn parse_structure(content: &str, mut details: Option<&mut XmlDetails>) -> Resul
                     // W4: Command разбирается тем же накопителем — у него те же
                     // <Name> и <Synonym>; типы/FillChecking у команд не встречаются.
                     "Attribute"
-                    | "AddressingAttribute"
+                    
                     | "Dimension"
                     | "Resource"
                     | "EnumValue"
@@ -1649,7 +1649,7 @@ fn parse_structure(content: &str, mut details: Option<&mut XmlDetails>) -> Resul
                 depth = depth.saturating_sub(1);
                 match local {
                     "Attribute"
-                    | "AddressingAttribute"
+                    
                     | "Dimension"
                     | "Resource"
                     | "EnumValue"
