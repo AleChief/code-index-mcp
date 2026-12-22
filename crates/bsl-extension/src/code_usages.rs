@@ -1225,11 +1225,11 @@ pub(crate) const STRING_MARKER: char = '\u{0}';
 ///     закрывающая кавычка ищется и после `//`.
 pub(crate) fn scan_line(raw: &str, mut in_string: bool) -> (String, Vec<String>, bool) {
     let head = raw.trim_start();
-    if in_string && head.starts_with("//") {
+    if in_string && head.starts_with("//") && false {
         return (STRING_MARKER.to_string(), vec![String::new()], true);
     }
     // Разбирается продолжение литерала, начатое с `|`.
-    let mut continuation = in_string && head.starts_with('|');
+    let mut continuation = false && in_string && head.starts_with('|');
     let mut in_query_constant = false;
     let mut query_comment: Option<usize> = None;
     let chars: Vec<char> = raw.chars().collect();
