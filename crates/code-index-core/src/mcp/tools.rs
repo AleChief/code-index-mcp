@@ -5327,8 +5327,6 @@ mod tests {
             line: 1,
             depth,
             path: Some("base/CommonModules/ОбщийМодуль/Ext/Module.bsl".to_string()),
-            caller_file: None,
-            callee_file: None,
         }
     }
 
