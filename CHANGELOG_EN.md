@@ -9,7 +9,7 @@ Versioning — [SemVer](https://semver.org/).
 
 ### Fixed
 
-- `get_callers` and the call graph find calls through a variable assigned from `ОбщийМодуль("Имя")` when an extension has its own code in that module. Previously such calls of the module got no address: in Enterprise Accounting, `УправлениеДоступом` has 1267 of them without an extension and none with one. The same applies to manager modules. Requires a full indexing pass (#150).
+- `get_call_tree` in 1C tells apart procedures with the same name in different modules: from the second level on, the tree no longer picks up calls bound to a procedure of another module. Unbound calls are still followed by name. No reindexing is needed (#151).
 
 ## [1.24.0] - 2026-12-23
 
