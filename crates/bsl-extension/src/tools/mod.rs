@@ -660,13 +660,13 @@ pub(crate) fn similar_object_names(conn: &rusqlite::Connection, full_name: &str)
     let prefix: String = short.chars().take(6).collect::<String>().to_lowercase();
     // Имя сравнивается буквально: `_` в LIKE — «любой символ», и чужие имена
     // занимали бы места среди восьми подсказок.
-    let like_prefix = format!("%.{}%", crate::index_extras::like_escape(&prefix));
+    let like_prefix = format!("%.{}%", &prefix);
     let mut suggestions: Vec<String> = Vec::new();
     // 1) тот же meta_type + префикс имени
     if let Some(ref t) = mtype {
         if let Ok(mut s) = conn.prepare(
             "SELECT full_name FROM metadata_objects \
-             WHERE repo = 'default' AND meta_type = ?1 AND full_name_key LIKE ?2 ESCAPE '\\' \
+             WHERE repo = 'default' AND meta_type = ?1 AND full_name_key LIKE ?2 \
              ORDER BY name LIMIT 8",
         ) {
             if let Ok(rows) =
@@ -679,10 +679,10 @@ pub(crate) fn similar_object_names(conn: &rusqlite::Connection, full_name: &str)
     // 2) добор по подстроке имени без учёта meta_type
     if suggestions.len() < 8 {
         let sub: String = short.chars().take(8).collect::<String>().to_lowercase();
-        let like_sub = format!("%{}%", crate::index_extras::like_escape(&sub));
+        let like_sub = format!("%{}%", &sub);
         if let Ok(mut s) = conn.prepare(
             "SELECT full_name FROM metadata_objects \
-             WHERE repo = 'default' AND full_name_key LIKE ?1 ESCAPE '\\' \
+             WHERE repo = 'default' AND full_name_key LIKE ?1 \
              ORDER BY name LIMIT 8",
         ) {
             if let Ok(rows) = s.query_map(rusqlite::params![like_sub], |r| r.get::<_, String>(0)) {
