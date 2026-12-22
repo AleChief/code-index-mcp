@@ -2239,7 +2239,9 @@ async fn get_call_tree_ready(entry: &RepoEntry, options: CallTreeOptions, repo: 
         && matches!(language.as_deref(), None | Some("bsl"));
     let tree = if bsl_bound {
         // Привязки берём целиком на процедуру и файл — см. find_path.
-        let bound = std::cell::RefCell::new(std::collections::HashMap::new());
+        let bound: std::cell::RefCell<
+            std::collections::HashMap<(i64, String), std::collections::HashMap<String, String>>,
+        > = Default::default();
         storage.call_tree_walk(
             &root,
             down,
@@ -2261,6 +2263,9 @@ async fn get_call_tree_ready(entry: &RepoEntry, options: CallTreeOptions, repo: 
                     .entry((file_id, caller.to_string()))
                     .or_insert_with(|| {
                         bound_callees_of(entry, &storage, &lookup_path(&storage, file_id), caller)
+                            .into_iter()
+                            .map(|(written, (_, name))| (written, name))
+                            .collect()
                     });
                 map.get(callee).cloned()
             },
@@ -2278,14 +2283,8 @@ async fn get_call_tree_ready(entry: &RepoEntry, options: CallTreeOptions, repo: 
             // Сколько уровней реально пришло: у горячей процедуры max_nodes
             // кончается на первом уровне, и совет «меньше уровней» там пуст.
             let levels = edges.iter().map(|e| e.depth).max().unwrap_or(1);
-            let (mut edges, tree) = fit_call_tree_to_budget(&root, down, edges, budget);
+            let (edges, tree) = fit_call_tree_to_budget(&root, down, edges, budget);
             let size_cut = edges.len() < edges_total;
-            // Два тёзки в одной строке — два узла дерева, но в списке рёбер их
-            // записи неотличимы.
-            edges.dedup_by(|b, a| {
-                (b.depth, b.line, &b.caller, &b.callee, &b.path)
-                    == (a.depth, a.line, &a.caller, &a.callee, &a.path)
-            });
             // Признак берём до того, как дерево переместится в result: опущенное
             // дерево отмечаем в ответе, даже если рёбер осталось столько же.
             let tree_omitted = tree.is_none();
@@ -2487,25 +2486,21 @@ fn build_call_tree_json(
     edges: &[crate::storage::models::CallTreeEdge],
 ) -> serde_json::Value {
     use std::collections::{BTreeSet, HashMap, HashSet};
-    type Kid<'a> = (&'a str, i64, Option<&'a str>, Option<&'a str>);
-    type CallTreeLevels<'a> = HashMap<i64, HashMap<&'a str, BTreeSet<Kid<'a>>>>;
-    // by_depth: глубина → родитель → отсортированное множество
-    // (ребёнок, line, файл ребёнка, файл родителя).
+    type CallTreeLevels<'a> = HashMap<i64, HashMap<&'a str, BTreeSet<(&'a str, i64)>>>;
+    // by_depth: глубина → родитель → отсортированное множество (ребёнок, line).
     let mut by_depth: CallTreeLevels<'_> = HashMap::new();
     for e in edges {
-        let caller = (e.caller.as_str(), e.caller_file.as_deref());
-        let callee = (e.callee.as_str(), e.callee_file.as_deref());
-        let ((parent, parent_file), (child, child_file)) = if down {
-            (caller, callee)
+        let (parent, child) = if down {
+            (e.caller.as_str(), e.callee.as_str())
         } else {
-            (callee, caller)
+            (e.callee.as_str(), e.caller.as_str())
         };
         by_depth
             .entry(e.depth)
             .or_default()
             .entry(parent)
             .or_default()
-            .insert((child, e.line, child_file, parent_file));
+            .insert((child, e.line));
     }
     let max_d = edges.iter().map(|e| e.depth).max().unwrap_or(0);
 
@@ -2513,26 +2508,19 @@ fn build_call_tree_json(
     // на разных путях) НЕ разворачивается заново → {name, repeated:true}. Иначе
     // при большой глубине дерево раздувается экспоненциально дублированием
     // поддеревьев (get_call_tree callers depth=5 на горячей функции = 178K токенов).
-    fn build<'a>(
-        node: &'a str,
-        file: Option<&'a str>,
+    fn build(
+        node: &str,
         depth: i64,
         max_d: i64,
-        by_depth: &CallTreeLevels<'a>,
-        expanded: &mut HashSet<(&'a str, Option<&'a str>)>,
+        by_depth: &CallTreeLevels<'_>,
+        expanded: &mut HashSet<String>,
     ) -> serde_json::Value {
-        let first_time = !expanded.contains(&(node, None)) && expanded.insert((node, file));
+        let first_time = expanded.insert(node.to_string());
         let mut children = Vec::new();
         if first_time && depth < max_d {
             if let Some(kids) = by_depth.get(&(depth + 1)).and_then(|m| m.get(node)) {
-                let mut kids: Vec<Kid<'a>> = kids
-                    .iter()
-                    .copied()
-                    .filter(|kid| kid.3.is_none() || file.is_none() || kid.3 == file)
-                    .collect();
-                kids.dedup_by_key(|kid| (kid.0, kid.1, kid.2));
-                for (child, line, child_file, _) in kids {
-                    let mut sub = build(child, child_file, depth + 1, max_d, by_depth, expanded);
+                for (child, line) in kids {
+                    let mut sub = build(child, depth + 1, max_d, by_depth, expanded);
                     if let Some(obj) = sub.as_object_mut() {
                         obj.insert("line".to_string(), serde_json::json!(line));
                     }
@@ -2548,7 +2536,7 @@ fn build_call_tree_json(
     }
 
     let mut expanded = HashSet::new();
-    build(root, None, 0, max_d, &by_depth, &mut expanded)
+    build(root, 0, max_d, &by_depth, &mut expanded)
 }
 
 pub async fn find_symbol(
