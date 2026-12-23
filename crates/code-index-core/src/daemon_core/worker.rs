@@ -151,6 +151,7 @@ fn process_batch(
     batch: &[FileEvent],
     busy_out: &mut Vec<FileEvent>,
 ) -> BatchStep {
+    let batch = &deletions_checked_on_disk(ctx.path, batch)[..];
     // Ранний mark-dirty (#1471): сообщаем cache-ci об изменённых путях с
     // observed-mtime ДО переразбора/commit. Это даёт прокси сразу пометить
     // зависимые записи «грязными» и не отдавать их как HIT, пока индекс не
@@ -2325,6 +2326,67 @@ mod tests {
         assert!(is_noop_deletion(&storage, &root, &FileEvent::Deleted(dir)));
     }
 
+    /// Папку переименовали, в новой удалили файл, а под старым именем создали
+    /// другую папку с таким же файлом: удаление приходит со старым путём и не
+    /// должно выбросить из индекса новый файл.
+    #[test]
+    fn запоздалое_удаление_не_убирает_живой_файл() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let dir = root.join("pkg");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("main.py");
+        std::fs::write(&file, "def old_folder():\n    return 1\n").unwrap();
+        let gone = dir.join("gone.py");
+        std::fs::write(&gone, "def removed():\n    return 1\n").unwrap();
+        let mut storage = Storage::open_in_memory().unwrap();
+        Indexer::with_config(&mut storage, IndexConfig::default())
+            .full_reindex(&root, true)
+            .unwrap();
+        std::fs::write(&file, "def new_folder():\n    return 2\n").unwrap();
+        std::fs::remove_file(&gone).unwrap();
+
+        let entry = crate::daemon_core::config::parse_str(&format!(
+            "[[paths]]\npath = '{}'\n",
+            root.display()
+        ))
+        .unwrap()
+        .paths
+        .remove(0);
+        let state = DaemonState::new();
+        let registry = ParserRegistry::new_all();
+        let index_config = IndexConfig::default();
+        let wal_warned_at = std::cell::Cell::new(None);
+        let stop = AtomicBool::new(false);
+        let ctx = BatchContext {
+            path: &root,
+            entry: &entry,
+            state: &state,
+            registry: &registry,
+            max_code_file_size: 5 * 1024 * 1024,
+            repo_language: None,
+            extra_text_extensions: &[],
+            resolved_processor: None,
+            cache_client: None,
+            index_config: &index_config,
+            wal_warned_at: &wal_warned_at,
+            stop: &stop,
+        };
+        let batch = [
+            FileEvent::Created(dir),
+            FileEvent::Deleted(file),
+            FileEvent::Deleted(gone),
+        ];
+        assert!(matches!(
+            process_batch(&ctx, &mut storage, &batch, &mut Vec::new()),
+            BatchStep::Continue
+        ));
+        let count = |name: &str| storage.get_function_by_name(name).unwrap().len();
+        assert_eq!(count("new_folder"), 1, "живой файл пропал из индекса");
+        assert_eq!(count("old_folder"), 0);
+        assert_eq!(count("removed"), 0, "удалённый файл остался в индексе");
+    }
+
     /// Сигнал о потере событий сверяет всё дерево: правка без собственного
     /// события попадает в индекс, кэш и статус обновляются как у пачки (#112).
     #[test]
@@ -3120,6 +3182,30 @@ fn rescan_reason(batch: &[FileEvent]) -> Option<&str> {
         FileEvent::Rescan(_, reason) => Some(reason.as_str()),
         _ => None,
     })
+}
+
+/// Пачка, в которой удаление пути, лежащего на диске, заменено его появлением.
+///
+/// Если папку переименовали и тут же удалили файл внутри неё, ОС сообщает об
+/// этом удалении по прежнему имени папки. Когда под прежним именем уже лежит
+/// новая папка, такое событие относится к чужому файлу: применённое после
+/// раскрытия новой папки, оно выбрасывало из индекса живой файл.
+fn deletions_checked_on_disk(root: &Path, batch: &[FileEvent]) -> Vec<FileEvent> {
+    use crate::watcher::{entry_kind_in_root, name_present_exactly, EntryKind};
+    batch
+        .iter()
+        .map(|event| match event {
+            FileEvent::Deleted(path)
+                if matches!(
+                    entry_kind_in_root(root, path),
+                    EntryKind::File | EntryKind::Dir
+                ) && name_present_exactly(path) =>
+            {
+                FileEvent::Created(path.clone())
+            }
+            other => other.clone(),
+        })
+        .collect()
 }
 
 /// Удаление пути, которого нет в индексе ни как файла, ни как каталога.
