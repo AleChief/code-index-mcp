@@ -435,6 +435,41 @@ fn broken_defined_type_keeps_subscriptions() {
     p.edit("тип исправлен", &[(DEFINED, Some(&whole))]);
 }
 
+/// Форма зовёт метод общего модуля, а в модуле её объекта есть экспортный метод с тем же
+/// именем: вызов не уходит в модуль объекта, даже если у общего модуля экспорта нет.
+#[test]
+fn form_call_of_common_module_without_exports() {
+    const COMMON: &str = "CommonModules/Цены/Ext/Module.bsl";
+    let conf = configuration("<CommonModule>Цены</CommonModule><Catalog>Товары</Catalog>");
+    let export = "Процедура Прочая() Экспорт\nКонецПроцедуры\n";
+    let private = "Процедура Прочая()\nКонецПроцедуры\n";
+    let mut p = Project::new(&[
+        ("Configuration.xml", Some(&conf)),
+        (CATALOG, Some(&catalog("1", "Номенклатура"))),
+        (
+            "CommonModules/Цены.xml",
+            Some(&object("CommonModule", "Цены", "2", "", "")),
+        ),
+        (COMMON, Some(private)),
+        (
+            CATALOG_MODULE,
+            Some("Процедура Заполнить() Экспорт\nКонецПроцедуры\n"),
+        ),
+        (
+            FORM_MODULE,
+            Some("Процедура Начать()\n\tЦены.Заполнить();\nКонецПроцедуры\n"),
+        ),
+    ]);
+    let resolved = "SELECT COUNT(callee_proc_key) FROM proc_call_graph \
+         WHERE callee_proc_name = 'Цены.Заполнить'";
+    assert_eq!(p.count(resolved), 0);
+    p.edit("экспорт появился", &[(COMMON, Some(export))]);
+    p.edit("экспорта не осталось", &[(COMMON, Some(private))]);
+    assert_eq!(p.count(resolved), 0);
+    p.edit("общего модуля нет", &[(COMMON, None)]);
+    assert_eq!(p.count(resolved), 1);
+}
+
 /// #163: вызовы, подписки и обработчики следуют за правкой чужого модуля.
 #[test]
 fn call_graph_follows_other_modules() {
