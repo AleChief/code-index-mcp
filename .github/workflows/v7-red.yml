@@ -1,0 +1,55 @@
+name: v7-red
+on:
+  push:
+    branches: ["ci/v7-red*"]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+jobs:
+  red:
+    name: ${{ matrix.b }} ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, b: form-call-common-module, p: bsl-extension, t: "form_call_of_common_module_without_exports"}
+          - {os: ubuntu-latest, b: edt-two-projects, p: bsl-extension, t: "edt_object_of_two_projects"}
+          - {os: ubuntu-latest, b: edt-module-list, p: bsl-extension, t: "edt_module_outside_projects"}
+          - {os: ubuntu-latest, b: profile-similar-names, p: bsl-extension, t: "usage_channels_do_not_mix_similar_names"}
+          - {os: ubuntu-latest, b: edt-common-template, p: bsl-extension, t: "edt_common_template_schema_follows_content"}
+          - {os: ubuntu-latest, b: duplicate-form-handler, p: bsl-extension, t: "edt_form_handler_defined_twice"}
+          - {os: ubuntu-latest, b: edt-template-kind, p: bsl-extension, t: "edt_template_content_replaced_by_another_kind"}
+          - {os: ubuntu-latest, b: template-content-order, p: bsl-extension, t: "template_content_choice_does_not_depend_on_read_dir_order"}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: fix/${{ matrix.b }}
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@1.94.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: v7-red
+      - name: with the fix the tests pass
+        run: |
+          cargo test -p ${{ matrix.p }} --all-features >out.txt 2>&1 || { tail -40 out.txt; exit 1; }
+          for t in ${{ matrix.t }}; do grep -E "^test .*$t \.\.\. ok" out.txt || { echo "NOT GREEN $t"; exit 1; }; done
+          if [ "${{ matrix.b }}" = stale-path-deletion ]; then grep -E "^test .*удаление_по_прежнему_регистру_папки_остаётся_удалением \.\.\. ok" out.txt; fi
+      - name: without the fix they fail
+        run: |
+          case "${{ matrix.b }}" in
+            stale-path-deletion) sed -i '/let batch = &deletions_checked_on_disk/d' crates/code-index-core/src/daemon_core/worker.rs;;
+            *) git checkout HEAD~1 -- crates/bsl-extension/src;;
+          esac
+          git diff HEAD --stat
+          for t in ${{ matrix.t }}; do
+            cargo test -p ${{ matrix.p }} --all-features $t >out.txt 2>&1 || true
+            grep -E "^test .*$t|^error|лишнее:|нет:|left:|right:" out.txt | cut -c1-260 | head -12
+            grep -Eq "^test .*$t \.\.\. FAILED" out.txt || { echo "NOT RED $t"; exit 1; }
+          done
+          git checkout HEAD -- .
