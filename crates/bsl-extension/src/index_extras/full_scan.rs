@@ -1630,7 +1630,9 @@ pub(crate) fn template_content_in_dir(dir: &Path) -> Option<std::path::PathBuf> 
     entries
         .filter_map(|e| e.ok())
         .map(|e| e.path())
-        .find(|p| p.is_file() && p.file_stem().and_then(|s| s.to_str()) == Some("Template"))
+        .filter(|p| p.is_file() && p.file_stem().and_then(|s| s.to_str()) == Some("Template"))
+        // Порядок `read_dir` зависит от файловой системы.
+        .min()
 }
 
 /// Файл с содержимым макета формата Конфигуратора:

@@ -2999,6 +2999,23 @@ fn text_template_content_file_found_by_real_extension() {
     );
 }
 
+/// В папке макета два файла содержимого: берётся первый по имени, а не первый в
+/// порядке файловой системы.
+#[test]
+fn template_content_choice_does_not_depend_on_read_dir_order() {
+    let tmp = TempDir::new().unwrap();
+    for set in 0..3 {
+        let dir = tmp.path().join(set.to_string());
+        let files: Vec<_> = (0..9)
+            .map(|n| dir.join(format!("Template.x{set}{n}")))
+            .collect();
+        for file in &files {
+            write(file, "Текст");
+        }
+        assert_eq!(template_content_in_dir(&dir).as_ref(), files.first());
+    }
+}
+
 /// Двоичное содержимое (внешняя компонента, двоичные данные) в текстовый
 /// индекс не попадает в принципе. Списывать это на предел размера неверно —
 /// причина в паспорте должна называться по факту.
