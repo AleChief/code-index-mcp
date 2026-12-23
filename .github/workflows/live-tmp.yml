@@ -1,0 +1,49 @@
+name: live-tmp
+on:
+  push:
+    branches: ["ci/live-**"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.94.1
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p bsl-indexer --features enrichment
+      - uses: actions/upload-artifact@v4
+        with:
+          name: live
+          path: target/release/*.exe
+          retention-days: 3
+  red:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {ref: fix/broken-defined-type, pkg: bsl-extension, test: damaged_defined_type_keeps_subscriptions, undo: 'git checkout a02463a424bf9d08391e0a82a22b10f546f2907a -- crates/bsl-extension/src/index_extras/subscriptions.rs'}
+          - {ref: fix/links-of-other-files, pkg: bsl-extension, test: links, undo: 'git checkout a02463a424bf9d08391e0a82a22b10f546f2907a -- crates/bsl-extension/src/index_extras/incremental.rs'}
+          - {ref: fix/folder-events, pkg: code-index-core, test: надстройка_получает_файлы_папки_пришедшей_одним_событием, undo: 'sed -i ''s/= expand_folders(ctx, storage, batch);/= (Vec::<FileEvent>::new(), Vec::<FileEvent>::new());/'' crates/code-index-core/src/daemon_core/worker.rs'}
+    name: red ${{ matrix.ref }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.ref }}
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@1.94.1
+      - uses: Swatinem/rust-cache@v2
+      - name: with the fix
+        run: |
+          cargo test -p ${{ matrix.pkg }} --lib -- ${{ matrix.test }} 2>&1 | tee green.txt
+          grep -qE "test result: ok. [1-9]" green.txt
+      - name: without the fix
+        run: |
+          ${{ matrix.undo }}
+          test -n "$(git diff HEAD)"
+          cargo test -p ${{ matrix.pkg }} --lib -- ${{ matrix.test }} 2>&1 | tee red.txt || true
+          grep -E "panicked|FAILED|^test " red.txt || true
+          grep -qE "test result: FAILED. [0-9]+ passed; [1-9]" red.txt
