@@ -2017,7 +2017,7 @@ async fn get_callees_ready(
                             obj.insert("callee_line".into(), serde_json::json!(def_line));
                         }
                         // `ПродолжитьВызов` не называет метод, который вызывает.
-                        if crate::parser::bsl::is_proceed_call(&cr.callee) {
+                        if crate::parser::bsl::is_proceed_call(&cr.line.to_string()) {
                             obj.insert("override_target".into(), serde_json::json!(def_name));
                         }
                     }
