@@ -278,7 +278,6 @@ pub(crate) fn rebuild_call_graph_extension_override(conn: &rusqlite::Connection)
     )?;
     conn.execute(EXTENSION_OVERRIDE_INSERT_SQL, params![REPO_DEFAULT])?;
     resolve_extension_override_keys(conn)?;
-    resolve_proceed_call_keys(conn)?;
     conn.execute("COMMIT", [])?;
     Ok(())
 }
@@ -404,6 +403,7 @@ fn resolve_extension_override_keys(conn: &rusqlite::Connection) -> Result<()> {
 /// Проверяются все перехватчики, а не только из пачки: адрес зависит и от модуля
 /// основной конфигурации, который правят отдельно от расширения. Прежний адрес
 /// снимается, если метод больше не определяется. Транзакцией не управляет.
+#[allow(dead_code)]
 pub(crate) fn resolve_proceed_call_keys(conn: &rusqlite::Connection) -> Result<()> {
     use code_index_core::parser::bsl::is_proceed_call;
 
@@ -692,7 +692,6 @@ pub(crate) fn build_call_graph(conn: &rusqlite::Connection) -> Result<()> {
         [],
     )?;
     conn.execute_batch("DROP TABLE IF EXISTS tmp_pcg_direct;")?;
-    resolve_proceed_call_keys(conn)?;
     tracing::debug!(
         "перенос выживших рёбер в граф: {} строк за {} мс",
         direct_count,
