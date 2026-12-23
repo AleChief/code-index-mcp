@@ -67,8 +67,8 @@ impl Project {
         Self { dir, storage }
     }
 
-    /// Внести правки точечно и сравнить с построением с нуля.
-    fn edit(&mut self, step: &str, edits: &[Edit]) {
+    /// Внести правки точечно.
+    fn update(&mut self, edits: &[Edit]) {
         let root = self.dir.path();
         let (changed, deleted) = apply(root, edits);
         Indexer::new(&mut self.storage)
@@ -77,7 +77,12 @@ impl Project {
         BslLanguageProcessor::new()
             .index_extras_for_files(root, &mut self.storage, &changed, &deleted)
             .unwrap();
-        let (updated, full) = (dump(&self.storage), dump(&build(root)));
+    }
+
+    /// То же и сравнить с построением с нуля.
+    fn edit(&mut self, step: &str, edits: &[Edit]) {
+        self.update(edits);
+        let (updated, full) = (dump(&self.storage), dump(&build(self.dir.path())));
         let mut report = String::new();
         for (row, count) in &updated {
             if full.get(row) != Some(count) {
@@ -289,6 +294,67 @@ fn object_descriptor_removed_and_returned() {
         let sql = format!("SELECT COUNT(*) FROM data_links WHERE link_kind = '{kind}'");
         assert!(p.count(&sql) > 0, "{kind}");
     }
+}
+
+/// Описание проекта EDT исчезло и вернулось, появилось позже остальных файлов или
+/// убрано у проекта расширения: данные собираются по новому набору проектов, а не
+/// только по файлам пачки.
+#[test]
+fn edt_project_descriptor_removed_and_returned() {
+    const MARKER: &str = "src/Configuration/Configuration.mdo";
+    const EXTENSION: &str = "extensions/Доработка/src/Configuration/Configuration.mdo";
+    let mdo = |kind: &str, name: &str, body: &str| {
+        format!(
+            "<mdclass:{kind} xmlns:mdclass=\"http://g5.1c.ru/v8/dt/metadata/mdclass\" uuid=\"{name}\">\
+             <name>{name}</name>{body}</mdclass:{kind}>"
+        )
+    };
+    let conf = mdo("Configuration", "Конф", "");
+    let subscription = mdo(
+        "EventSubscription",
+        "Запись",
+        "<source><types>CatalogObject.Товары</types></source><event>OnWrite</event>\
+         <handler>CommonModule.Склад.ПриЗаписи</handler>",
+    );
+    let extension = mdo(
+        "Configuration",
+        "Доработка",
+        "<objectBelonging>Adopted</objectBelonging>",
+    );
+    let (catalog, prices) = (mdo("Catalog", "Товары", ""), mdo("Catalog", "Цены", ""));
+    let common = mdo("CommonModule", "Склад", "");
+    let files = [
+        (MARKER, Some(conf.as_str())),
+        ("src/Catalogs/Товары/Товары.mdo", Some(&catalog)),
+        ("src/CommonModules/Склад/Склад.mdo", Some(&common)),
+        (
+            "src/CommonModules/Склад/Module.bsl",
+            Some("Процедура ПриЗаписи(Источник, Отказ) Экспорт\nКонецПроцедуры\n"),
+        ),
+        (
+            "src/EventSubscriptions/Запись/Запись.mdo",
+            Some(&subscription),
+        ),
+        (EXTENSION, Some(&extension)),
+        (
+            "extensions/Доработка/src/Catalogs/Цены/Цены.mdo",
+            Some(&prices),
+        ),
+    ];
+    let subscriptions = "SELECT COUNT(*) FROM event_subscriptions";
+
+    let mut p = Project::new(&files[..5]);
+    // Без единого описания прежние строки пока остаются, поэтому здесь не сравниваем.
+    p.update(&[(MARKER, None)]);
+    p.edit("описание возвращено", &files[..1]);
+    assert_eq!(p.count(subscriptions), 1);
+
+    let mut p = Project::new(&files[1..5]);
+    p.edit("описание появилось позже файлов", &files[..1]);
+    assert_eq!(p.count(subscriptions), 1);
+
+    let mut p = Project::new(&files);
+    p.edit("описание расширения удалено", &[(EXTENSION, None)]);
 }
 
 /// #158: объект убран из состава вместе со всеми файлами — не остаётся ничего.
