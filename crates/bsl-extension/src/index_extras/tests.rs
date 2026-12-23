@@ -159,6 +159,44 @@ fn subscription_scopes_survive_deep_scan_incremental_rename_and_delete() {
     assert_eq!(rows(), 1);
 }
 
+/// Оборванное описание одного определяемого типа не лишает индекс подписок и
+/// соседних типов.
+#[test]
+fn damaged_defined_type_keeps_subscriptions() {
+    let tmp = TempDir::new().unwrap();
+    let repo = tmp.path().join("repo");
+    write(&repo.join("Configuration.xml"), "<Configuration/>");
+    let whole = r#"<MetaDataObject xmlns:v8="urn:v8"><DefinedType><Properties>
+        <Name>Whole</Name><Type><v8:Type>cfg:DocumentObject.Order</v8:Type></Type>
+        </Properties></DefinedType></MetaDataObject>"#;
+    write(&repo.join("DefinedTypes/Whole.xml"), whole);
+    write(
+        &repo.join("DefinedTypes/Damaged.xml"),
+        &whole[..whole.find("cfg:").unwrap() - 4],
+    );
+    write(
+        &repo.join("EventSubscriptions/Sub.xml"),
+        r#"<MetaDataObject xmlns:v8="urn:v8"><EventSubscription><Properties>
+        <Name>Sub</Name><Source><v8:TypeSet>cfg:DefinedType.Whole</v8:TypeSet></Source>
+        <Event>OnWrite</Event><Handler>CommonModule.Base.Proc</Handler>
+        </Properties></EventSubscription></MetaDataObject>"#,
+    );
+    let mut storage = fresh_storage(&tmp);
+    run_index_extras(&repo, &mut storage).unwrap();
+    let count = |sql: &str| {
+        storage
+            .conn()
+            .query_row(sql, [], |r| r.get::<_, i64>(0))
+            .unwrap()
+    };
+    assert_eq!(count("SELECT count(*) FROM event_subscriptions"), 1);
+    assert_eq!(count("SELECT count(*) FROM subscription_defined_types"), 2);
+    assert_eq!(
+        count("SELECT count(*) FROM subscription_defined_types WHERE types_json LIKE '%damaged%'"),
+        1
+    );
+}
+
 #[test]
 fn incremental_config_change_adds_new_object() {
     // Фаза 3: добавление объекта в состав. Опись (ConfigDumpInfo.xml) в
