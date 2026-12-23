@@ -1,0 +1,71 @@
+name: v7-red
+on:
+  push:
+    branches: ["ci/v7-red*"]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+jobs:
+  red:
+    name: ${{ matrix.b }} ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, b: edt-project-set, p: bsl-extension, t: "edt_project_descriptor_removed_and_returned edt_project_descriptor_written_after_other_files edt_extension_descriptor_removed"}
+          - {os: ubuntu-latest, b: dump-sync-module-rows, p: bsl-extension, t: "removed_object_keeps_modules_of_similar_name dump_info_edit_recomputes_calls_of_object_modules"}
+          - {os: windows-latest, b: stale-path-deletion, p: code-index-core, t: "запоздалое_удаление_не_убирает_живой_файл"}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: fix/${{ matrix.b }}
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@1.94.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: v7-red
+      - name: with the fix the tests pass
+        run: |
+          cargo test -p ${{ matrix.p }} --all-features >out.txt 2>&1 || { tail -40 out.txt; exit 1; }
+          for t in ${{ matrix.t }}; do grep -E "^test .*$t \.\.\. ok" out.txt || { echo "NOT GREEN $t"; exit 1; }; done
+          if [ "${{ matrix.b }}" = stale-path-deletion ]; then grep -E "^test .*удаление_по_прежнему_регистру_папки_остаётся_удалением \.\.\. ok" out.txt; fi
+      - name: without the fix they fail
+        run: |
+          case "${{ matrix.b }}" in
+            stale-path-deletion) sed -i '/let batch = &deletions_checked_on_disk/d' crates/code-index-core/src/daemon_core/worker.rs;;
+            *) git checkout HEAD~1 -- crates/bsl-extension/src;;
+          esac
+          git diff HEAD --stat
+          for t in ${{ matrix.t }}; do
+            cargo test -p ${{ matrix.p }} --all-features $t >out.txt 2>&1 || true
+            grep -E "^test .*$t|^error|лишнее:|нет:|left:|right:" out.txt | cut -c1-260 | head -12
+            grep -Eq "^test .*$t \.\.\. FAILED" out.txt || { echo "NOT RED $t"; exit 1; }
+          done
+          git checkout HEAD -- .
+      - name: only the last part of the name is compared
+        if: matrix.b == 'stale-path-deletion'
+        run: |
+          perl -0pi -e 's/&& path\s*\.ancestors\(\)\s*\.take_while\(\|part\| \*part != root\)\s*\.all\(name_present_exactly\)/&& name_present_exactly(path)/' crates/code-index-core/src/daemon_core/worker.rs
+          git diff --stat
+          cargo test -p code-index-core --all-features удаление_по_прежнему_регистру >out.txt 2>&1 || true
+          grep -E "^test .*FAILED|panicked" out.txt
+      - name: the project folder itself is indexed
+        if: matrix.b == 'edt-project-set'
+        run: |
+          sed -i 's/rel if rel.is_empty() => "."/rel if rel.is_empty() => ""/' crates/bsl-extension/src/index_extras.rs
+          git diff --stat
+          cargo test -p bsl-extension --all-features edt_project_descriptor_removed_and_returned >out.txt 2>&1 || true
+          grep -E "^test .*FAILED|нет:" out.txt | head -4
+      - name: rows of missing modules
+        if: matrix.b == 'dump-sync-module-rows'
+        run: |
+          sed -i 's/let on_disk = file.is_file();/let on_disk = true;/' crates/bsl-extension/src/index_extras/object_refresh.rs
+          git diff --stat
+          cargo test -p bsl-extension --all-features dump_info_edit_drops_missing_module >out.txt 2>&1 || true
+          grep -E "^test .*FAILED|лишнее:" out.txt | head -4
