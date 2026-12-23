@@ -1,0 +1,28 @@
+name: issue-cases
+on:
+  push:
+    branches: ["ci/issue-cases"]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+jobs:
+  cases:
+    name: cases ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.94.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: v7-red
+      - name: cases
+        run: cargo test -p bsl-extension --all-features --test issue_cases -- --nocapture --test-threads=1
