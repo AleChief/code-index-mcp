@@ -1,0 +1,59 @@
+name: v7-red
+on:
+  push:
+    branches: ["ci/v7-red*"]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+jobs:
+  red:
+    name: ${{ matrix.b }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {b: edt-project-set, t: edt_project_descriptor_removed_and_returned}
+          - {b: edt-two-projects, t: edt_object_of_two_projects}
+          - {b: edt-template-kind, t: edt_template_content_replaced_by_another_kind}
+          - {b: edt-common-template, t: edt_common_template_schema_follows_content}
+          - {b: edt-module-list, t: edt_module_outside_projects}
+          - {b: form-call-common-module, t: form_call_of_common_module_without_exports}
+          - {b: template-content-order, t: template_content_choice_does_not_depend_on_read_dir_order}
+          - {b: stale-path-deletion, t: "запоздалое_удаление_не_убирает_живой_файл"}
+          - {b: dump-sync-module-rows, t: "removed_object_keeps_modules_of_similar_name dump_info_edit_recomputes_calls_of_object_modules"}
+          - {b: profile-similar-names, t: usage_channels_do_not_mix_similar_names}
+          - {b: duplicate-form-handler, t: edt_form_handler_defined_twice}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: fix/${{ matrix.b }}
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@1.94.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: v7-red
+      - name: with the fix the tests pass
+        run: |
+          p=bsl-extension; [ "${{ matrix.b }}" = stale-path-deletion ] && p=code-index-core
+          for t in ${{ matrix.t }}; do
+            cargo test -p $p --all-features $t 2>&1 | tee out.txt | tail -5
+            grep -Eq "^test .*$t \.\.\. ok" out.txt || { echo "NOT GREEN $t"; exit 1; }
+          done
+      - name: without the fix they fail
+        run: |
+          p=bsl-extension
+          case "${{ matrix.b }}" in
+            stale-path-deletion) p=code-index-core; sed -i '/let batch = &deletions_checked_on_disk/d' crates/code-index-core/src/daemon_core/worker.rs;;
+            profile-similar-names) sed -i 's/like_escape(object))/object)/; s/like_escape(&owner))/owner)/' crates/bsl-extension/src/tools/get_object_profile.rs;;
+            template-content-order) git checkout HEAD~1 -- crates/bsl-extension/src/index_extras/full_scan.rs;;
+            *) git checkout HEAD~1 -- crates/bsl-extension/src;;
+          esac
+          git diff HEAD --stat
+          for t in ${{ matrix.t }}; do
+            cargo test -p $p --all-features $t >out.txt 2>&1 || true
+            grep -E "^test .*$t|panicked|^error" out.txt | head -8
+            grep -Eq "^test .*$t \.\.\. FAILED" out.txt || { echo "NOT RED $t"; exit 1; }
+          done
