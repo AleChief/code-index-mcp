@@ -1,0 +1,48 @@
+name: v7-red
+on:
+  push:
+    branches: ["ci/v7-red*"]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+jobs:
+  red:
+    name: ${{ matrix.b }} ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, b: extras-after-revert, p: bsl-extension, t: "возврат_файла_после_точечного_обновления_пересобирает_слой"}
+          - {os: windows-latest, b: extras-after-revert, p: bsl-extension, t: "возврат_файла_после_точечного_обновления_пересобирает_слой"}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: fix/${{ matrix.b }}
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@1.94.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: v7-red
+      - name: with the fix the tests pass
+        run: |
+          cargo test -p ${{ matrix.p }} --all-features >out.txt 2>&1 || { tail -40 out.txt; exit 1; }
+          for t in ${{ matrix.t }}; do grep -E "^test .*$t \.\.\. ok" out.txt || { echo "NOT GREEN $t"; exit 1; }; done
+      - name: without the fix they fail
+        run: |
+          case "${{ matrix.b }}" in
+            extras-after-revert) sed -i '/ExtrasResume::forget(storage.conn())/d' crates/bsl-extension/src/index_extras/incremental.rs;;
+            *) git checkout HEAD~1 -- crates/bsl-extension/src;;
+          esac
+          git diff HEAD --stat
+          for t in ${{ matrix.t }}; do
+            cargo test -p ${{ matrix.p }} --all-features $t >out.txt 2>&1 || true
+            grep -E "^test .*$t|^error|лишнее:|нет:|left:|right:" out.txt | cut -c1-260 | head -12
+            grep -Eq "^test .*$t \.\.\. FAILED" out.txt || { echo "NOT RED $t"; exit 1; }
+          done
+          git checkout HEAD -- .
