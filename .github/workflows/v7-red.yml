@@ -18,9 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-latest, b: edt-project-set, p: bsl-extension, t: "edt_project_descriptor_removed_and_returned edt_project_descriptor_written_after_other_files edt_extension_descriptor_removed"}
           - {os: ubuntu-latest, b: dump-sync-module-rows, p: bsl-extension, t: "removed_object_keeps_modules_of_similar_name dump_info_edit_recomputes_calls_of_object_modules"}
-          - {os: windows-latest, b: stale-path-deletion, p: code-index-core, t: "запоздалое_удаление_не_убирает_живой_файл"}
     steps:
       - uses: actions/checkout@v5
         with:
