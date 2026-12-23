@@ -593,6 +593,33 @@ fn dump_info_edits_are_seen() {
     assert_eq!(changed(&p), [path]);
 }
 
+/// Папка с описаниями EDT, но без `Configuration.mdo` - не проект: правка модуля в ней
+/// не заводит строку в перечне модулей.
+#[test]
+fn edt_module_outside_projects() {
+    let mdo = |kind: &str, name: &str, body: &str| {
+        format!(
+            "<mdclass:{kind} xmlns:mdclass=\"http://g5.1c.ru/v8/dt/metadata/mdclass\" uuid=\"{name}\">\
+             <name>{name}</name>{body}</mdclass:{kind}>"
+        )
+    };
+    let conf = mdo("Configuration", "Конф", "");
+    let mut p = Project::new(&[
+        ("src/Configuration/Configuration.mdo", Some(&conf)),
+        (
+            "old/src/CommonModules/Прежний/Прежний.mdo",
+            Some(&mdo("CommonModule", "Прежний", "")),
+        ),
+    ]);
+    p.edit(
+        "модуль вне проекта",
+        &[(
+            "old/src/CommonModules/Прежний/Module.bsl",
+            Some("Процедура Проверить() Экспорт\nКонецПроцедуры\n"),
+        )],
+    );
+}
+
 /// Объект убран из состава, а его модули остались: слова процедур теряют его
 /// синоним. Повреждённая схема компоновки не держит прежних строк.
 #[test]

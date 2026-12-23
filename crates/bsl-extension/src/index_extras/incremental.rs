@@ -1729,7 +1729,7 @@ pub(crate) fn run_incremental_extras_edt(
 ) -> Result<()> {
     let edt_srcs = super::edt_srcs_known(repo_root, storage.conn());
     if edt_srcs.is_empty() {
-        return run_edt_batch(repo_root, None, storage, changed, deleted);
+        return run_edt_batch(repo_root, &[], storage, changed, deleted);
     }
     run_edt_incremental(repo_root, &edt_srcs, storage, changed, deleted)
 }
@@ -1789,16 +1789,17 @@ fn run_edt_incremental(
             return super::run_index_extras(repo_root, storage);
         }
     }
-    run_edt_batch(repo_root, Some(primary), storage, changed, deleted)
+    run_edt_batch(repo_root, edt_srcs, storage, changed, deleted)
 }
 
 fn run_edt_batch(
     repo_root: &Path,
-    primary: Option<&Path>,
+    edt_srcs: &[std::path::PathBuf],
     storage: &mut Storage,
     changed: &[std::path::PathBuf],
     deleted: &[std::path::PathBuf],
 ) -> Result<()> {
+    let primary = edt_srcs.first().map(std::path::PathBuf::as_path);
     let mut bsl_changed: Vec<&std::path::PathBuf> = Vec::new();
     let mut bsl_deleted: Vec<&std::path::PathBuf> = Vec::new();
     let mut objects: Vec<(&std::path::PathBuf, String, String)> = Vec::new();
@@ -2005,6 +2006,10 @@ fn run_edt_batch(
         update_call_graph_direct_for_file(repo_root, conn, p)?;
         update_code_usages_for_file(repo_root, conn, p)?;
         update_procedure_terms_for_file(repo_root, conn, p)?;
+        // Полный проход берёт в перечень только модули из проектов.
+        if !edt_srcs.is_empty() && !edt_srcs.iter().any(|src| p.starts_with(src)) {
+            continue;
+        }
         if let Err(e) = update_metadata_module_for_file_edt(repo_root, conn, p) {
             tracing::warn!("edt module {}: {}", p.display(), e);
         }
