@@ -1,0 +1,28 @@
+name: v7-red
+on:
+  push:
+    branches: ["ci/v7-red*"]
+permissions:
+  contents: read
+jobs:
+  release:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - run: cp deep.py "$RUNNER_TEMP/"
+      - uses: actions/checkout@v5
+        with:
+          ref: fix/call-graph-languages
+      - uses: dtolnay/rust-toolchain@1.94.1
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --release -p code-index-core --lib deeply_nested
+      - run: cargo build --release -p bsl-indexer
+      - run: python "$RUNNER_TEMP/deep.py" "$(ls $PWD/target/release/bsl-indexer* | grep -E 'bsl-indexer(\.exe)?$')"
