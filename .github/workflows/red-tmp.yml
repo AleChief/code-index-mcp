@@ -30,3 +30,11 @@ jobs:
           test -n "$(git diff HEAD)"
           cargo test -p bsl-extension --all-features --test incremental_equals_full ${{ matrix.t }} > red.txt 2>&1 || true
           tail -40 red.txt; grep -E "^test .*${{ matrix.t }} \.\.\. FAILED" red.txt
+      - name: without the check of a deleted template it fails at the last step
+        if: matrix.b == 'edt-two-projects'
+        run: |
+          git checkout HEAD -- crates/bsl-extension/src/index_extras/incremental.rs
+          sed -i '/parts.next()?.as_os_str() == "Templates"/,+1 s/if p.is_file() {/if true {/' crates/bsl-extension/src/index_extras/incremental.rs
+          git diff HEAD; test "$(git diff HEAD --numstat | cut -f1)" = 1
+          cargo test -p bsl-extension --all-features --test incremental_equals_full ${{ matrix.t }} > red2.txt 2>&1 || true
+          tail -40 red2.txt; grep -E "^test .*${{ matrix.t }} \.\.\. FAILED" red2.txt; grep -q "схема в основе удалена" red2.txt
