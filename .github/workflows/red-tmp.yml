@@ -1,0 +1,32 @@
+name: v7-red
+on:
+  push:
+    branches: ["ci/v7-red*"]
+permissions:
+  contents: read
+jobs:
+  red:
+    name: ${{ matrix.b }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {b: edt-two-projects, t: edt_object_of_two_projects}
+          - {b: edt-module-list, t: edt_module_outside_projects}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: fix/${{ matrix.b }}
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@1.94.1
+      - uses: Swatinem/rust-cache@v2
+      - name: with the fix the test passes
+        run: cargo test -p bsl-extension --all-features --test incremental_equals_full ${{ matrix.t }} 2>&1 | tee green.txt; grep -E "^test .*${{ matrix.t }} \.\.\. ok" green.txt
+      - name: without the fix it fails
+        run: |
+          git checkout cc493422 -- crates/bsl-extension/src/index_extras/incremental.rs
+          test -n "$(git diff HEAD)"
+          cargo test -p bsl-extension --all-features --test incremental_equals_full ${{ matrix.t }} > red.txt 2>&1 || true
+          tail -40 red.txt; grep -E "^test .*${{ matrix.t }} \.\.\. FAILED" red.txt
