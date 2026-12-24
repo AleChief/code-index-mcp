@@ -266,6 +266,22 @@ pub async fn extras_building_response(
     }))
 }
 
+/// Ответ «слой в работе» для инструментов, которым нужен граф надстройки: до её
+/// готовности пустой ответ неотличим от «никто не вызывает» (#179).
+///
+/// Одной отметки в базе мало: демон снимает её и у процессора без надстройки, а
+/// вернуть её там некому. Надстройку узнаём по собственным таблицам процессора.
+async fn call_graph_building(entry: &RepoEntry, language: Option<&str>) -> Option<String> {
+    let processor = entry.processor.as_ref()?;
+    if processor.schema_extensions().is_empty()
+        || language.is_some_and(|lang| lang != processor.name())
+    {
+        return None;
+    }
+    let value = extras_building_response(entry.storage_pool()).await?;
+    Some(value.to_string())
+}
+
 // ── Ожидание двух ступеней готовности папки ──────────────────────────────────
 //
 // Текстовым инструментам хватает зафиксированного ядра (`ReindexingExtras`),
@@ -1738,6 +1754,9 @@ pub async fn get_callers(entry: &RepoEntry, params: super::CallerParams) -> Stri
 }
 
 async fn get_callers_ready(entry: &RepoEntry, params: super::CallerParams) -> String {
+    if let Some(json) = call_graph_building(entry, params.function.language.as_deref()).await {
+        return json;
+    }
     let storage = acquire_storage!(entry);
     let super::FunctionNameParams {
         function_name,
@@ -2113,6 +2132,9 @@ async fn find_path_ready(
     max_depth: Option<i64>,
     language: Option<String>,
 ) -> String {
+    if let Some(json) = call_graph_building(entry, language.as_deref()).await {
+        return json;
+    }
     let depth = max_depth.unwrap_or(5);
     let storage = acquire_storage!(entry);
     // Концы пути до обхода: символ объявлен функцией либо есть в графе вызовов
@@ -2266,6 +2288,9 @@ async fn get_call_tree_ready(entry: &RepoEntry, options: CallTreeOptions, repo: 
         language,
         max_response_bytes,
     } = options;
+    if let Some(json) = call_graph_building(entry, language.as_deref()).await {
+        return json;
+    }
     // direction: callees|down (что вызывает root, вглубь) | callers|up (кто вызывает root).
     let down = !matches!(direction.as_deref(), Some("callers") | Some("up"));
     let depth = max_depth.unwrap_or(3);
@@ -6186,6 +6211,97 @@ mod tests {
             // Неизвестное начало.
             let from = run("nope", "b", 3).await;
             assert_eq!(from["from_found"], false, "{language}: {from}");
+        }
+    }
+
+    /// Процессор со своими таблицами, то есть с надстройкой.
+    struct WithExtras;
+
+    impl crate::extension::LanguageProcessor for WithExtras {
+        fn name(&self) -> &str {
+            "bsl"
+        }
+
+        fn schema_extensions(&self) -> &[&str] {
+            &["SELECT 1"]
+        }
+    }
+
+    /// #179: пока надстройка строится, инструменты графа отвечают `indexing`, а не
+    /// пустотой. Где надстройки нет, снятая отметка их не закрывает.
+    #[tokio::test]
+    async fn call_graph_tools_report_unfinished_extras() {
+        use crate::extension::processor::StandardLanguageProcessor as Standard;
+        type Processor = std::sync::Arc<dyn crate::extension::LanguageProcessor>;
+        let extras = || Some(std::sync::Arc::new(WithExtras) as Processor);
+        let standard = |p: Standard| Some(std::sync::Arc::new(p) as Processor);
+        let python = Some("python");
+        for (case, processor, complete, language, closed) in [
+            ("строится", extras(), Some(false), None, true),
+            ("language=bsl", extras(), Some(false), Some("bsl"), true),
+            ("language=python", extras(), Some(false), python, false),
+            ("готова", extras(), Some(true), None, false),
+            ("отметки нет", extras(), None, None, false),
+            ("bsl", standard(Standard::bsl()), Some(false), None, false),
+            ("rust", standard(Standard::rust()), Some(false), None, false),
+            ("без процессора", None, Some(false), None, false),
+        ] {
+            let storage = Storage::open_in_memory().unwrap();
+            storage
+                .conn()
+                .execute_batch(
+                    "INSERT INTO files (id, path, content_hash, language) VALUES (1, 'm', '', 'bsl');
+                     INSERT INTO functions (file_id, name) VALUES (1, 'a'), (1, 'b');
+                     INSERT INTO calls (file_id, caller, callee, line) VALUES (1, 'a', 'b', 1);",
+                )
+                .unwrap();
+            if let Some(complete) = complete {
+                storage.set_extras_build_complete(complete).unwrap();
+            }
+            let entry = crate::mcp::RepoEntry {
+                language: processor.as_ref().map(|p| p.name().to_string()),
+                processor,
+                storage: Some(StoragePool::single(storage)),
+                ..variables_repo(&[])
+            };
+            let lang = || language.map(str::to_string);
+            let callers: crate::mcp::CallerParams = serde_json::from_value(serde_json::json!({
+                "repo": "default", "function_name": "b", "language": language,
+            }))
+            .unwrap();
+            let tree = CallTreeOptions {
+                root: "b".to_string(),
+                direction: Some("callers".to_string()),
+                max_depth: None,
+                max_nodes: None,
+                language: lang(),
+                max_response_bytes: None,
+            };
+            let (from, to) = ("a".to_string(), "b".to_string());
+            for (tool, raw) in [
+                ("get_callers", get_callers_ready(&entry, callers).await),
+                (
+                    "find_path",
+                    find_path_ready(&entry, from, to, None, lang()).await,
+                ),
+                (
+                    "get_call_tree",
+                    get_call_tree_ready(&entry, tree, "default").await,
+                ),
+            ] {
+                let answer: serde_json::Value = serde_json::from_str(&raw).unwrap();
+                if closed {
+                    assert_eq!(answer["status"], "indexing", "{case}, {tool}: {answer}");
+                    assert_eq!(answer["layer"], "extras", "{case}, {tool}: {answer}");
+                } else {
+                    assert!(answer.get("status").is_none(), "{case}, {tool}: {answer}");
+                    assert!(answer.get("result").is_some(), "{case}, {tool}: {answer}");
+                }
+            }
+            // `get_callees` берёт вызовы из ядра и открыт всегда.
+            let raw = get_callees_ready(&entry, "a".to_string(), lang(), None, None).await;
+            let callees: serde_json::Value = serde_json::from_str(&raw).unwrap();
+            assert!(callees.get("result").is_some(), "{case}: {callees}");
         }
     }
 
