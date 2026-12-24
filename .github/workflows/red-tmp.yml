@@ -12,6 +12,8 @@ jobs:
       T: язык_без_надстройки_не_оставляет_слой_незавершённым
     steps:
       - uses: actions/checkout@v5
+      - run: cp live-prep.sh /tmp/
+      - uses: actions/checkout@v5
         with:
           ref: fix/extras-mark-other-languages
           fetch-depth: 0
@@ -25,3 +27,10 @@ jobs:
           test "$(git diff --numstat | cut -f1)" = 1; git diff
           cargo test -p code-index-core --lib $T > red.txt 2>&1 || true
           tail -30 red.txt; grep -E "$T \.\.\. FAILED" red.txt; grep -q "слой надстройки остался незавершённым" red.txt
+      - name: live answers of 1.27.0 and of the fixed build
+        run: |
+          git checkout HEAD -- .; cargo build -p bsl-indexer
+          mkdir -p ~/old && cd ~/old && curl -sSfL https://github.com/Regsorm/code-index-mcp/releases/download/v1.27.0/bsl-indexer-linux-x64.tar.gz | tar xz; f=$(find . -type f | head -1); chmod +x $f; mkdir -p bin; cp $f bin/bsl-indexer
+          for b in $HOME/old/bin $GITHUB_WORKSPACE/target/debug; do ( export PATH=$b:$PATH SRC=$GITHUB_WORKSPACE; . /tmp/live-prep.sh; bsl-indexer --version
+            mkdir p; printf 'def f():\n    pass\n\ndef g():\n    f()\n' > p/a.py; up p python; sleep 6
+            for a in 'get_callers {"repo":"r","function_name":"f"}' 'find_path {"repo":"r","from":"g","to":"f"}' 'get_call_tree {"repo":"r","root":"g"}'; do echo "== $a"; mcp "${a%% *}" "${a#* }" | cut -c1-160; done; down ) || true; done
