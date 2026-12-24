@@ -1,0 +1,23 @@
+diff --git a/crates/bsl-extension/src/index_extras/incremental.rs b/crates/bsl-extension/src/index_extras/incremental.rs
+index 387546c..09482bc 100644
+--- a/crates/bsl-extension/src/index_extras/incremental.rs
++++ b/crates/bsl-extension/src/index_extras/incremental.rs
+@@ -1240,12 +1240,15 @@ pub(crate) fn update_procedure_terms_for_file(
+     // signature LIKE 'mech:%' остаётся доп-фильтром уже на строках одного файла.
+     let pk_lo = format!("{}::", rel);
+     let pk_hi = format!("{}:;", rel);
++    // У удалённого файла убираем и слова модели: беречь их уже не для чего.
++    let exists = bsl_path.is_file();
+     conn.execute(
+         "DELETE FROM procedure_enrichment \
+-         WHERE repo = ?1 AND proc_key >= ?2 AND proc_key < ?3 AND signature LIKE 'mech:%'",
+-        params![REPO_DEFAULT, &pk_lo, &pk_hi],
++         WHERE repo = ?1 AND proc_key >= ?2 AND proc_key < ?3 \
++           AND (?4 = 0 OR signature LIKE 'mech:%')",
++        params![REPO_DEFAULT, &pk_lo, &pk_hi, exists],
+     )?;
+-    if bsl_path.is_file() {
++    if exists {
+         let procs: Vec<(String, i64)> = {
+             let mut stmt = conn.prepare(
+                 "SELECT f.name, COALESCE(f.line_start, 0) FROM functions f \

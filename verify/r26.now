@@ -1,0 +1,2 @@
+git ls-files -z: fatal: cannot change to 'dst': No such file or directory
+код 5

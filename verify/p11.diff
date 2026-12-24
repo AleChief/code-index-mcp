@@ -1,0 +1,22 @@
+diff --git a/crates/code-index-core/src/indexer/mod.rs b/crates/code-index-core/src/indexer/mod.rs
+index 9ecdf30..515e259 100644
+--- a/crates/code-index-core/src/indexer/mod.rs
++++ b/crates/code-index-core/src/indexer/mod.rs
+@@ -56,7 +56,7 @@ pub fn estimate_source_bytes(root: &Path, config: &IndexConfig) -> u64 {
+     let total = WalkDir::new(root)
+         .into_iter()
+         .filter_entry(move |e| {
+-            if e.file_type().is_dir() {
++            if e.depth() > 0 && e.file_type().is_dir() {
+                 if let Some(name) = e.file_name().to_str() {
+                     return !filter.is_excluded_dir(name);
+                 }
+@@ -1360,7 +1360,7 @@ impl<'a> Indexer<'a> {
+                         }
+                     }
+                 }
+-                if let Some(name) = e.file_name().to_str() {
++                if let Some(name) = e.file_name().to_str().filter(|_| e.depth() > 0) {
+                     return !config_for_filter.is_excluded_dir(name);
+                 }
+             }

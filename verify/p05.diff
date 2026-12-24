@@ -1,0 +1,40 @@
+diff --git a/crates/code-index-core/src/parser/rust_lang.rs b/crates/code-index-core/src/parser/rust_lang.rs
+index 26d0302..139d2ac 100644
+--- a/crates/code-index-core/src/parser/rust_lang.rs
++++ b/crates/code-index-core/src/parser/rust_lang.rs
+@@ -173,11 +173,35 @@ fn visit_node(
+                 visit_node(child, ctx, impl_type, current_func, node.kind(), depth + 1);
+             }
+         }
++        "token_tree" => {
++            // Внутри макроса дерева выражений нет: `имя (…)` без `!` между ними — вызов.
++            let mut cursor = node.walk();
++            let kids: Vec<_> = node.children(&mut cursor).collect();
++            for (i, kid) in kids.iter().enumerate() {
++                let next_is_args = kids.get(i + 1).is_some_and(|n| {
++                    n.kind() == "token_tree" && node_text(*n, ctx.source).starts_with('(')
++                });
++                if kid.kind() == "identifier" && next_is_args {
++                    ctx.calls.push(ParsedCall {
++                        caller: current_func.unwrap_or("<module>").to_string(),
++                        callee: node_text(*kid, ctx.source).to_string(),
++                        line: kid.start_position().row + 1,
++                    });
++                }
++                visit_node(*kid, ctx, impl_type, current_func, node.kind(), depth + 1);
++            }
++        }
+         "static_item" => {
+             visit_static_const(node, ctx);
++            if let Some(value) = node.child_by_field_name("value") {
++                visit_node(value, ctx, impl_type, current_func, node.kind(), depth + 1);
++            }
+         }
+         "const_item" => {
+             visit_static_const(node, ctx);
++            if let Some(value) = node.child_by_field_name("value") {
++                visit_node(value, ctx, impl_type, current_func, node.kind(), depth + 1);
++            }
+         }
+         _ => {
+             // На верхнем уровне модуля обходим let_declaration

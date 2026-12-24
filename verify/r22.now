@@ -1,0 +1,6 @@
+{"error": "grep_body: regex parse error:
+    "[
+     ^
+error: unclosed character class"}
+
+json.decoder.JSONDecodeError: Invalid control character at: line 1 column 41 (char 40)

@@ -1,0 +1,18 @@
+diff --git a/crates/code-index-core/src/daemon_core/language_detect.rs b/crates/code-index-core/src/daemon_core/language_detect.rs
+index af4694c..d0cd800 100644
+--- a/crates/code-index-core/src/daemon_core/language_detect.rs
++++ b/crates/code-index-core/src/daemon_core/language_detect.rs
+@@ -186,7 +186,12 @@ pub fn write_language_back(
+     }
+ 
+     if updated {
+-        fs::write(daemon_toml_path, doc.to_string())
++        // Сначала рядом, потом переименование: при нехватке места прежний файл уцелеет.
++        let real =
++            fs::canonicalize(daemon_toml_path).unwrap_or_else(|_| daemon_toml_path.to_path_buf());
++        let temporary = real.with_extension("toml.tmp");
++        fs::write(&temporary, doc.to_string())
++            .and_then(|()| fs::rename(&temporary, &real))
+             .with_context(|| format!("Не удалось записать {}", daemon_toml_path.display()))?;
+     }
+     Ok(updated)

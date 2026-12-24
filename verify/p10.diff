@@ -1,0 +1,15 @@
+diff --git a/crates/code-index-guard/src/main.rs b/crates/code-index-guard/src/main.rs
+index 3bfa0f1..580adbc 100644
+--- a/crates/code-index-guard/src/main.rs
++++ b/crates/code-index-guard/src/main.rs
+@@ -1428,7 +1428,9 @@ fn has_explicit_path(lower: &str) -> bool {
+     if lower.contains(":/") || lower.contains("~/") {
+         return true;
+     }
+-    lower.split_whitespace().any(|tok| tok.starts_with('/'))
++    lower
++        .split_whitespace()
++        .any(|tok| tok.trim_start_matches(['"', '\'']).starts_with('/'))
+ }
+ 
+ /// true → `prefix` встречается в команде на границе пути (после него '/' либо

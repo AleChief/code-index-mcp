@@ -1,0 +1,2 @@
+limit 20 → список получен
+limit 300 → ['bounded_search: bounded_search HTTP 400 Bad Request', 'remote_error']

@@ -1,0 +1,16 @@
+diff --git a/crates/code-index-core/src/parser/c_sharp.rs b/crates/code-index-core/src/parser/c_sharp.rs
+index 8fcbad9..b1fc287 100644
+--- a/crates/code-index-core/src/parser/c_sharp.rs
++++ b/crates/code-index-core/src/parser/c_sharp.rs
+@@ -278,7 +278,10 @@ fn visit_using(node: tree_sitter::Node, ctx: &mut VisitContext) {
+     let mut module: Option<String> = None;
+     let mut cursor = node.walk();
+     for child in node.children(&mut cursor) {
+-        if child.is_named() && Some(child.id()) != alias_node.map(|n| n.id()) {
++        if child.is_named()
++            && child.kind() != "comment"
++            && Some(child.id()) != alias_node.map(|n| n.id())
++        {
+             module = Some(node_text(child, source).to_string());
+         }
+     }

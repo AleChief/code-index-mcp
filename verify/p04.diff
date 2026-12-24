@@ -1,0 +1,71 @@
+diff --git a/crates/code-index-core/src/parser/typescript.rs b/crates/code-index-core/src/parser/typescript.rs
+index 401e45c..8a944e5 100644
+--- a/crates/code-index-core/src/parser/typescript.rs
++++ b/crates/code-index-core/src/parser/typescript.rs
+@@ -350,25 +350,13 @@ fn visit_class_node(
+     let line_end = node.end_position().row + 1;
+ 
+     // Базовые классы: heritage clause (extends/implements)
+-    let bases = if kind_hint == "interface" {
+-        node.child_by_field_name("extends_clause")
+-            .map(|n| node_text(n, source).to_string())
++    // В грамматике это узлы-потомки, а не поля.
++    let heritage = if kind_hint == "interface" {
++        find_child_by_kind(node, "extends_type_clause")
+     } else {
+-        node.child_by_field_name("superclass")
+-            .map(|n| {
+-                let extends_text = node_text(n, source).to_string();
+-                // Добавляем implements если есть
+-                if let Some(impl_clause) = node.child_by_field_name("implements_clause") {
+-                    format!("{} {}", extends_text, node_text(impl_clause, source))
+-                } else {
+-                    extends_text
+-                }
+-            })
+-            .or_else(|| {
+-                node.child_by_field_name("implements_clause")
+-                    .map(|n| node_text(n, source).to_string())
+-            })
++        find_child_by_kind(node, "class_heritage")
+     };
++    let bases = heritage.map(|n| node_text(n, source).to_string());
+ 
+     // Для интерфейсов добавляем пометку в bases
+     let bases = if kind_hint == "interface" {
+@@ -489,7 +477,7 @@ fn visit_variable_declarator(
+ 
+     if let Some(val) = value_node {
+         match val.kind() {
+-            "arrow_function" | "function" => {
++            "arrow_function" | "function_expression" | "function" => {
+                 let line_start = node.start_position().row + 1;
+                 let line_end = node.end_position().row + 1;
+ 
+@@ -530,17 +518,15 @@ fn visit_variable_declarator(
+                 });
+ 
+                 if let Some(body_node) = val.child_by_field_name("body") {
+-                    let mut cursor = body_node.walk();
+-                    for child in body_node.children(&mut cursor) {
+-                        visit_node(
+-                            child,
+-                            ctx,
+-                            class_name,
+-                            Some(&var_name),
+-                            body_node.kind(),
+-                            depth + 1,
+-                        );
+-                    }
++                    // Тело бывает и выражением: `x => g(x)`.
++                    visit_node(
++                        body_node,
++                        ctx,
++                        class_name,
++                        Some(&var_name),
++                        val.kind(),
++                        depth + 1,
++                    );
+                 }
+             }
+             _ => {

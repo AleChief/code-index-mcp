@@ -1,0 +1,2 @@
+функции: [('operator bool', None), ('operator+', 'T'), ('m', 'void'), ('if', 'else'), ('if', 'else')]
+вызовы: [('m', 'g'), ('if', 'g'), ('if', 'h'), ('m', 'short'), ('m', 'unsigned'), ('<module>', 'void')]

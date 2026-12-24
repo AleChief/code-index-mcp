@@ -1,0 +1,37 @@
+diff --git a/crates/code-index-core/src/parser/go.rs b/crates/code-index-core/src/parser/go.rs
+index 7137430..8e398f9 100644
+--- a/crates/code-index-core/src/parser/go.rs
++++ b/crates/code-index-core/src/parser/go.rs
+@@ -128,9 +128,17 @@ fn visit_node(
+         }
+         "var_declaration" if top_level => {
+             visit_var_or_const_decl(node, ctx);
++            let mut cursor = node.walk();
++            for child in node.children(&mut cursor) {
++                visit_node(child, ctx, current_func, false, depth + 1);
++            }
+         }
+         "const_declaration" if top_level => {
+             visit_var_or_const_decl(node, ctx);
++            let mut cursor = node.walk();
++            for child in node.children(&mut cursor) {
++                visit_node(child, ctx, current_func, false, depth + 1);
++            }
+         }
+         "call_expression" => {
+             visit_call_expr(node, ctx, current_func);
+@@ -142,9 +150,11 @@ fn visit_node(
+             }
+         }
+         "short_var_declaration" => {
+-            // short_var_declaration на уровне пакета не бывает в Go,
+-            // но на всякий случай: только если top_level — индексируем.
+-            // По заданию — игнорировать.
++            // Сама переменная локальная и в индекс не идёт, но вызовы справа нужны графу.
++            let mut cursor = node.walk();
++            for child in node.children(&mut cursor) {
++                visit_node(child, ctx, current_func, false, depth + 1);
++            }
+         }
+         _ => {
+             // Для остальных узлов — рекурсивный обход дочерних

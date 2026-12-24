@@ -1,0 +1,78 @@
+diff --git a/crates/code-index-core/src/parser/javascript.rs b/crates/code-index-core/src/parser/javascript.rs
+index c51d6b9..8d9fd6c 100644
+--- a/crates/code-index-core/src/parser/javascript.rs
++++ b/crates/code-index-core/src/parser/javascript.rs
+@@ -114,10 +114,6 @@ fn visit_node(
+             // Анонимная функция — только если это выражение-значение переменной
+             // (обрабатывается в visit_variable_declarator)
+         }
+-        "arrow_function" => {
+-            // Стрелочные функции обрабатываются в visit_variable_declarator
+-            // если они на уровне модуля — здесь только вложенные
+-        }
+         "method_definition" => {
+             visit_method_definition(node, ctx, class_name, current_func);
+         }
+@@ -265,8 +261,7 @@ fn visit_method_definition(
+ 
+     // Параметры из поля value (function)
+     let args = node
+-        .child_by_field_name("value")
+-        .and_then(|func_node| func_node.child_by_field_name("parameters"))
++        .child_by_field_name("parameters")
+         .map(|n| node_text(n, source).to_string());
+ 
+     let is_async = is_async_node(node, source);
+@@ -290,12 +285,10 @@ fn visit_method_definition(
+     });
+ 
+     // Рекурсивно обходим тело метода
+-    if let Some(func_val) = node.child_by_field_name("value") {
+-        if let Some(body_node) = func_val.child_by_field_name("body") {
+-            let mut cursor = body_node.walk();
+-            for child in body_node.children(&mut cursor) {
+-                visit_node(child, ctx, class_name, Some(&name), body_node.kind(), 1);
+-            }
++    if let Some(body_node) = node.child_by_field_name("body") {
++        let mut cursor = body_node.walk();
++        for child in body_node.children(&mut cursor) {
++            visit_node(child, ctx, class_name, Some(&name), body_node.kind(), 1);
+         }
+     }
+ }
+@@ -344,7 +337,7 @@ fn visit_variable_declarator(
+ 
+     if let Some(val) = value_node {
+         match val.kind() {
+-            "arrow_function" | "function" => {
++            "arrow_function" | "function_expression" | "function" => {
+                 // Стрелочная функция или function expression — трактуем как функцию
+                 let line_start = node.start_position().row + 1;
+                 let line_end = node.end_position().row + 1;
+@@ -381,17 +374,15 @@ fn visit_variable_declarator(
+ 
+                 // Рекурсивно обходим тело
+                 if let Some(body_node) = val.child_by_field_name("body") {
+-                    let mut cursor = body_node.walk();
+-                    for child in body_node.children(&mut cursor) {
+-                        visit_node(
+-                            child,
+-                            ctx,
+-                            class_name,
+-                            Some(&var_name),
+-                            body_node.kind(),
+-                            depth + 1,
+-                        );
+-                    }
++                    // Тело бывает и выражением: `x => g(x)`.
++                    visit_node(
++                        body_node,
++                        ctx,
++                        class_name,
++                        Some(&var_name),
++                        val.kind(),
++                        depth + 1,
++                    );
+                 }
+             }
+             _ => {

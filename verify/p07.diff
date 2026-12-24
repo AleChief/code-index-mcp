@@ -1,0 +1,19 @@
+diff --git a/crates/code-index-core/src/parser/c.rs b/crates/code-index-core/src/parser/c.rs
+index 608a17c..972c266 100644
+--- a/crates/code-index-core/src/parser/c.rs
++++ b/crates/code-index-core/src/parser/c.rs
+@@ -95,9 +95,13 @@ fn find_descendant_by_kind<'a>(
+ /// до identifier / field_identifier.
+ fn declarator_name(node: tree_sitter::Node, source: &[u8]) -> Option<String> {
+     match node.kind() {
+-        "identifier" | "field_identifier" | "type_identifier" => {
++        "identifier" | "field_identifier" | "type_identifier" | "operator_name" => {
+             Some(node_text(node, source).to_string())
+         }
++        "operator_cast" => {
++            let ty = node.child_by_field_name("type")?;
++            Some(format!("operator {}", node_text(ty, source)))
++        }
+         _ => {
+             if let Some(d) = node.child_by_field_name("declarator") {
+                 if let Some(name) = declarator_name(d, source) {

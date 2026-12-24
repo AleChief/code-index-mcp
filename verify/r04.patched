@@ -1,0 +1,4 @@
+inNs: [{"id":1,"file_id":1,"caller":"m","callee":"inNs","line":1}]
+inTpl: [{"id":2,"file_id":1,"caller":"m","callee":"inTpl","line":1}]
+inMember: [{"id":3,"file_id":1,"caller":"m","callee":"inMember","line":1}]
+plain: [{"id":4,"file_id":1,"caller":"m","callee":"plain","line":1}]

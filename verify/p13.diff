@@ -1,0 +1,14 @@
+diff --git a/crates/code-index-core/src/mcp/git_tools.rs b/crates/code-index-core/src/mcp/git_tools.rs
+index 2d90551..656bad0 100644
+--- a/crates/code-index-core/src/mcp/git_tools.rs
++++ b/crates/code-index-core/src/mcp/git_tools.rs
+@@ -1729,7 +1729,8 @@ pub async fn git_show_file(entry: &RepoEntry, params: super::GitShowFileParams)
+             "rev-parse".into(),
+             "--verify".into(),
+             "--quiet".into(),
+-            format!("{spec}^{{tree}}"),
++            // `^{tree}` после двоеточия git читает как часть имени; `путь/` верен только для каталога.
++            format!("{spec}/"),
+         ])
+         .await
+     {

@@ -1,0 +1,13 @@
+diff --git a/crates/code-index-core/src/parser/java.rs b/crates/code-index-core/src/parser/java.rs
+index a68b277..ca98bf8 100644
+--- a/crates/code-index-core/src/parser/java.rs
++++ b/crates/code-index-core/src/parser/java.rs
+@@ -188,7 +188,7 @@ fn visit_class(
+ 
+         // extends SuperClass
+         if let Some(superclass) = node.child_by_field_name("superclass") {
+-            parts.push(format!("extends {}", node_text(superclass, source)));
++            parts.push(node_text(superclass, source).to_string());
+         }
+ 
+         // implements Interface1, Interface2

@@ -1,0 +1,13 @@
+diff --git a/crates/code-index-core/src/mcp/tools.rs b/crates/code-index-core/src/mcp/tools.rs
+index 80d6c90..ed18138 100644
+--- a/crates/code-index-core/src/mcp/tools.rs
++++ b/crates/code-index-core/src/mcp/tools.rs
+@@ -3675,7 +3675,7 @@ pub async fn grep_body(
+             };
+             wrap_with_meta_hint(&storage, &payload, deps, hint.as_deref())
+         }
+-        Err(e) => format!("{{\"error\": \"grep_body: {}\"}}", e),
++        Err(e) => serde_json::json!({ "error": format!("grep_body: {e}") }).to_string(),
+     }
+ }
+ 
