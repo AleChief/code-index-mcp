@@ -1,0 +1,52 @@
+name: v7-red
+on:
+  push:
+    branches: ["ci/v7-red*"]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+jobs:
+  red:
+    name: ${{ matrix.b }} ${{ matrix.t }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {b: first-line-after-bom, p: bsl-extension, t: bom_does_not_hide_first_comment_line, undo: "sed -i 's/^        if i == 0 {$/        if i == usize::MAX {/' crates/bsl-extension/src/terms.rs"}
+          - {b: first-line-after-bom, p: bsl-extension, t: tabular_type_alias_is_scoped_to_its_preprocessor_variants, undo: feff crates/bsl-extension/src/code_usages.rs}
+          - {b: first-line-after-bom, p: bsl-parse, t: text_declaration_scan_accepts_bom, undo: feff crates/bsl-parse/src/lib.rs}
+          - {b: first-line-after-bom, p: code-index-core, t: lost_first_line_method_is_reported_after_bom, undo: feff crates/code-index-core/src/parser/bsl.rs}
+          - {b: graph-tools-wait-for-extras, p: code-index-core, t: call_graph_tools_report_unfinished_extras, undo: "sed -i 's/if processor.schema_extensions().is_empty()$/if !processor.name().is_empty() || processor.schema_extensions().is_empty()/' crates/code-index-core/src/mcp/tools.rs"}
+    env:
+      UNDO: ${{ matrix.undo }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: fix/${{ matrix.b }}
+      - uses: dtolnay/rust-toolchain@1.94.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: v7-red-${{ matrix.p }}
+      - name: with the fix the test passes, without it fails
+        run: |
+          t="${{ matrix.t }}"
+          cargo test -p ${{ matrix.p }} --all-features $t >out.txt 2>&1 || { tail -40 out.txt; exit 1; }
+          grep -E "^test .*$t \.\.\. ok" out.txt
+          case "$UNDO" in
+            feff*) f="${UNDO#feff }"; python3 - "$f" <<'P'
+          import sys
+          p = sys.argv[1]; s = open(p, encoding="utf-8").read(); a = ".trim_start_matches('\\u{feff}')"
+          assert s.count(a) == 1, s.count(a)
+          open(p, "w", encoding="utf-8").write(s.replace(a, ""))
+          P
+            ;;
+            *) eval "$UNDO";;
+          esac
+          git diff
+          test -n "$(git diff)"
+          cargo test -p ${{ matrix.p }} --all-features $t >out.txt 2>&1 || true
+          grep -E "^test .*$t|^error|left:|right:|panicked" out.txt | cut -c1-260 | head -12
+          grep -Eq "^test .*$t \.\.\. FAILED" out.txt
