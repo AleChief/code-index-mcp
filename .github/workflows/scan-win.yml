@@ -1,0 +1,42 @@
+name: Scan win
+on:
+  push:
+    branches: ['ci/scan-win']
+permissions:
+  contents: read
+jobs:
+  catch:
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-latest, ubuntu-latest] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v5
+      - shell: bash
+        run: |
+          PY=$(command -v python3 || command -v python)
+          cat > catch.py <<'P'
+          import sys, time, tempfile, collections
+          sys.path.insert(0, 'tests/release_scan')
+          from pathlib import Path
+          from cimap import stands, release
+          from cimap.server import remove
+          B, _ = release.get('1.27.0', Path('cache')); end = time.time() + 120; n = bad = 0; c = collections.Counter()
+          while time.time() < end:
+              ws = Path(tempfile.mkdtemp(prefix='cimap-')).resolve(); n += 1
+              st = stands.build(B, ws / 'stand')
+              with st:
+                  time.sleep(1.5); left = [r['alias'] for r in st.repos if not stands.complete(Path(r['path']), r['language'] == 'bsl')]
+                  if left:
+                      bad += 1; time.sleep(4); left2 = [r['alias'] for r in st.repos if not stands.complete(Path(r['path']), r['language'] == 'bsl')]
+                      a = st.client.call('search_function', {'repo': left[0], 'query': 'а'})
+                      print('запуск', n, left, 'через 4 с', left2, a['text'][:200], flush=True)
+              log = (ws / 'stand' / 'daemon.log').read_text(encoding='utf-8', errors='replace')
+              for l in log.splitlines():
+                  if (' WARN ' in l or ' ERROR ' in l): c[l.split(' WARN ')[-1].replace(str(ws), '')[:300]] += 1
+              remove(ws)
+          print('запусков', n, 'с недостроенным поиском', bad)
+          for k, v in c.most_common(12): print(v, k)
+          P
+          $PY -X utf8 catch.py

@@ -20,6 +20,8 @@ from pathlib import Path
 from typing import Any
 
 PROTOCOL = "2025-06-18"
+# Без прокси: запросы идут только на localhost. Один на всех: в Windows новый каждый раз читает хранилище сертификатов.
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 class McpClient:
@@ -36,9 +38,7 @@ class McpClient:
             headers["Mcp-Protocol-Version"] = PROTOCOL
         req = urllib.request.Request(self.url, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
                                      headers=headers, method="POST")
-        # Свой открыватель без прокси: запросы идут только на localhost.
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        with opener.open(req, timeout=timeout or self.timeout) as resp:
+        with OPENER.open(req, timeout=timeout or self.timeout) as resp:
             sid = resp.headers.get("Mcp-Session-Id")
             raw = resp.read().decode("utf-8", errors="replace")
         if sid:
