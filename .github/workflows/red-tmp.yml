@@ -25,4 +25,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --release -p code-index-core --lib deeply_nested
       - run: cargo build --release -p bsl-indexer
-      - run: python "$RUNNER_TEMP/deep.py" "$(ls $PWD/target/release/bsl-indexer* | grep -E 'bsl-indexer(\.exe)?$')"
+      - run: |
+          b=target/release/bsl-indexer; [ -f $b.exe ] && b=$b.exe
+          python "$RUNNER_TEMP/deep.py" "$(python -c 'import os,sys; print(os.path.abspath(sys.argv[1]))' $b)"
