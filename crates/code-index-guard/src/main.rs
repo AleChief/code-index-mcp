@@ -798,22 +798,52 @@ fn home_dir() -> Option<String> {
     Some(fold_path(norm.trim_end_matches('/')))
 }
 
-/// Подставляет known-переменные в звено: `$root` и `${root}`. Длинные имена первыми,
-/// иначе `$a` испортил бы `$abc`. Неизвестные подстановки остаются как есть — по ним
-/// вызывающий воздерживается.
+/// Предел длины звена после подстановки. Цепочка `b=$a$a; c=$b$b; …` удваивает значение на
+/// каждом шаге: без предела команда в полкилобайта занимала хук на десятки секунд.
+const MAX_EXPANDED_LEN: usize = 128 * 1024;
+
+/// Подставляет known-переменные в звено: `$root` и `${root}`. Имя берётся целиком:
+/// `$v1` внутри `$v16` — другая переменная. Неизвестные подстановки остаются как есть —
+/// по ним вызывающий воздерживается. Так же остаётся звено, которое после подстановки
+/// стало бы длиннее [`MAX_EXPANDED_LEN`].
 fn expand_vars(text: &str, vars: &std::collections::HashMap<String, String>) -> String {
     if vars.is_empty() || !text.contains('$') {
         return text.to_string();
     }
-    let mut names: Vec<&String> = vars.keys().collect();
-    names.sort_by_key(|имя| std::cmp::Reverse(имя.len()));
-    let mut out = text.to_string();
-    for name in names {
-        let value = &vars[name];
-        out = out
-            .replace(&format!("${{{name}}}"), value)
-            .replace(&format!("${name}"), value);
+    let name_len = |s: &str| {
+        s.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(s.len())
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('$') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let after = &rest[1..];
+        // (имя, длина всей подстановки вместе с `$` и скобками)
+        let (name, len) = match after.strip_prefix('{') {
+            Some(inner) => {
+                let n = name_len(inner);
+                if inner[n..].starts_with('}') {
+                    (&inner[..n], n + 3)
+                } else {
+                    ("", 1) // `${a:-b}` не раскрываем
+                }
+            }
+            None => {
+                let n = name_len(after);
+                (&after[..n], n + 1)
+            }
+        };
+        let known = vars.get(name);
+        let value = known.map_or(&rest[..len], |v| v.as_str());
+        if known.is_some() && out.len() + value.len() + rest.len() - len > MAX_EXPANDED_LEN {
+            return text.to_string();
+        }
+        out.push_str(value);
+        rest = &rest[len..];
     }
+    out.push_str(rest);
     out
 }
 
@@ -1421,14 +1451,103 @@ fn ls_targets_are_files(link: &str, base: &str) -> bool {
 }
 
 /// true → команда содержит явный путь-аргумент: Windows-диск (':/'), home ('~/')
-/// или Unix-absolute токен ('/...'). Гейт cwd-fallback в decide_bash: если путь
+/// или Unix-absolute токен ('/...'), в том числе в кавычках. Гейт cwd-fallback в decide_bash: если путь
 /// задан явно, подменять его на индексированный cwd сессии нельзя (иначе
 /// 'ls ~/.claude/...' и 'ls /tmp' из repo-cwd ложно блокировались).
 fn has_explicit_path(lower: &str) -> bool {
     if lower.contains(":/") || lower.contains("~/") {
         return true;
     }
-    lower.split_whitespace().any(|tok| tok.starts_with('/'))
+    lower.split_whitespace().any(|tok| tok.starts_with('/')) || has_quoted_absolute_path(lower)
+}
+
+/// Утилиты, у которых первым идёт образец поиска, а пути — после него.
+const PATTERN_FIRST_UTILS: &[&str] = &["grep", "rg", "select-string", "sls", "findstr"];
+
+/// true → среди слов в кавычках есть абсолютный путь: `ls "/srv/other"`.
+///
+/// ⚠️ Образец поиска путём не считается: `grep -rn "//TODO" .` ищет в текущей папке, и приняв
+/// `//TODO` за путь, хук пропустил бы её мимо запрета. Когда неясно, образец это, значение ключа
+/// или путь, слово не считаем путём: лишний отказ безопаснее лишнего пропуска.
+fn has_quoted_absolute_path(link: &str) -> bool {
+    let mut words = words_with_quotes(link).into_iter();
+    let Some((_, util)) = words.next() else {
+        return false;
+    };
+    let util = util.to_lowercase();
+    let searches = PATTERN_FIRST_UTILS.contains(&util.as_str());
+    let mut pattern_seen = !searches;
+    let mut flag = String::new();
+    for (quoted, word) in words {
+        if word.starts_with('-') {
+            if util == "find" {
+                return false; // дальше условия: `-path "/src/*"`
+            }
+            flag = word.to_lowercase();
+            continue;
+        }
+        if word.starts_with(',') || word.ends_with(',') {
+            return false; // список PowerShell: `sls "a", "//b"`
+        }
+        let flag = std::mem::take(&mut flag);
+        let is_path = quoted && word.starts_with('/');
+        if matches!(flag.as_str(), "-path" | "-literalpath") {
+            if is_path {
+                return true;
+            }
+        } else if may_take_value(&util, searches, &flag) {
+            // значение ключа либо первое слово после незнакомого ключа
+        } else if !pattern_seen {
+            pattern_seen = true;
+        } else if is_path {
+            return true;
+        }
+    }
+    false
+}
+
+/// Может ли слово после ключа `flag` быть его значением (`-A 3`, `-e "//TODO"`). `flag` в нижнем
+/// регистре: команда на Windows уже свёрнута, и `-A` от `-a` там не отличить.
+fn may_take_value(util: &str, searches: bool, flag: &str) -> bool {
+    if flag.is_empty() || flag.contains('=') {
+        return false;
+    }
+    if !searches {
+        return matches!(flag, "-filter" | "-include" | "-exclude");
+    }
+    // `-r` у rg — замена со значением, у grep — обход папок.
+    !flag[1..]
+        .chars()
+        .all(|c| "nilowhsvqxzup".contains(c) || (c == 'r' && util == "grep"))
+}
+
+/// Слова звена и признак «начинается с кавычки». Незакрытая кавычка → пусто.
+fn words_with_quotes(link: &str) -> Vec<(bool, String)> {
+    let mut words: Vec<(bool, String)> = Vec::new();
+    let mut in_word = false;
+    let mut quote: Option<char> = None;
+    for c in link.chars() {
+        if quote.is_none() && c.is_whitespace() {
+            in_word = false;
+            continue;
+        }
+        let opens = quote.is_none() && (c == '"' || c == '\'');
+        if !in_word {
+            words.push((opens, String::new()));
+            in_word = true;
+        }
+        if opens {
+            quote = Some(c);
+        } else if quote == Some(c) {
+            quote = None;
+        } else if let Some((_, word)) = words.last_mut() {
+            word.push(c);
+        }
+    }
+    if quote.is_some() {
+        return Vec::new();
+    }
+    words
 }
 
 /// true → `prefix` встречается в команде на границе пути (после него '/' либо
@@ -1904,6 +2023,105 @@ mod msys_tests {
         assert_eq!(normalize_msys_drives("/tmp/foo"), "/tmp/foo");
         assert_eq!(normalize_msys_drives("/home/user"), "/home/user");
         assert_eq!(normalize_msys_drives("abc/c/def"), "abc/c/def");
+    }
+}
+
+#[cfg(test)]
+mod explicit_path_tests {
+    use super::has_explicit_path;
+
+    #[test]
+    fn absolute_path_is_seen_with_and_without_quotes() {
+        for cmd in [
+            "ls -la /srv/other",
+            "ls -la \"/srv/other\"",
+            "ls -la '/srv/other dir'",
+            "ls \"/другая/папка\"",
+            "ls ~/x",
+            "ls \"c:/other\"",
+            "find \"/srv/other dir\" -name x",
+            "get-childitem -path \"/srv/other\"",
+        ] {
+            assert!(has_explicit_path(cmd), "{cmd}");
+        }
+        for cmd in ["ls", "ls src/a", "ls \"src/a\"", "grep -rn \"a/b\" ."] {
+            assert!(!has_explicit_path(cmd), "{cmd}");
+        }
+    }
+
+    /// Образец поиска, похожий на путь, запрет не снимает; настоящий путь рядом
+    /// с ним виден.
+    #[test]
+    fn search_pattern_is_not_a_path() {
+        for cmd in [
+            "grep -rn \"//TODO\" .",
+            "grep -rn \"/api/orders\" src",
+            "grep -A 3 '//TODO' .",
+            "grep -e \"//TODO\" -e \"//FIXME\" .",
+            "rg \"//*\"",
+            "rg -g \"*.rs\" \"//TODO\"",
+            "rg -r \"x\" \"//TODO\"",
+            "select-string -pattern \"//TODO\" -path *.bsl",
+            "sls \"//TODO\" *.bsl",
+            "sls \"todo\", \"//TODO\" *.bsl",
+            "findstr \"//TODO\" *.bsl",
+            "find . -path \"/src/*\"",
+        ] {
+            assert!(!has_explicit_path(cmd), "{cmd}");
+        }
+        for cmd in [
+            "grep -rn \"//TODO\" /другая/папка",
+            "grep -rn \"//TODO\" \"/другая/папка\"",
+            "rg 'todo' '/srv/other'",
+            "select-string -pattern \"//TODO\" -path \"/srv/other\"",
+        ] {
+            assert!(has_explicit_path(cmd), "{cmd}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod expand_vars_tests {
+    use super::{expand_vars, parse_assignment};
+    use std::collections::HashMap;
+
+    #[test]
+    fn known_variables_are_expanded() {
+        let vars = HashMap::from([
+            ("a".to_string(), "x".to_string()),
+            ("abc".to_string(), "/srv/other".to_string()),
+        ]);
+        assert_eq!(expand_vars("ls $abc/${a} $b", &vars), "ls /srv/other/x $b");
+    }
+
+    /// `$a` и `$abc` известны, а `$abcd`, `$a1` и `$a_b` - другие переменные.
+    #[test]
+    fn longer_name_is_another_variable() {
+        let vars = HashMap::from([
+            ("a".to_string(), "x".to_string()),
+            ("abc".to_string(), "/srv/other".to_string()),
+        ]);
+        for text in ["ls $abcd", "ls $a1", "ls ${a_b}/$a_b", "ls ${a:-b}", "ls $"] {
+            assert_eq!(expand_vars(text, &vars), text);
+        }
+        assert_eq!(expand_vars("ls $a${abc}$a.b", &vars), "ls x/srv/otherx.b");
+    }
+
+    /// Значение удваивается на каждом шаге. После предела подстановки нет, и
+    /// переменная остаётся неизвестной, как взятая из окружения.
+    #[test]
+    fn doubling_chain_stops_at_the_limit() {
+        let mut vars = HashMap::from([("v0".to_string(), "xx".to_string())]);
+        for i in 1..22 {
+            let link = format!("v{i}=$v{0}$v{0}", i - 1);
+            let part = expand_vars(&link, &vars);
+            assert!(part.len() <= 128 * 1024, "шаг {i}: {}", part.len());
+            if let Some((name, value)) = parse_assignment(&part, false) {
+                vars.insert(name, value);
+            }
+        }
+        assert!(vars.contains_key("v10"), "короткие значения подставляются");
+        assert_eq!(expand_vars("cat $v21", &vars), "cat $v21");
     }
 }
 
