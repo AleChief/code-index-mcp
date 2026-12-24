@@ -1,0 +1,4 @@
+"hint":"0 файлов
+"hint":"Фильтры path_glob/language не отобрали файлов категории code
+"hint":"Фильтры path_glob/language не отобрали файлов в индексе
+{"error":"path_glob: невалидный glob 'src/[': error parsing glob 'src/[': unclosed character class; missing ']'"}

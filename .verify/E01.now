@@ -1,0 +1,4 @@
+"object":"true"
+"found":false,"full_name":"forms.handlers"
+"hint":"Объекта 'движения заказа' нет в перечне метаданных индекса
+"writes_to":["AccumulationRegister.Stock"]

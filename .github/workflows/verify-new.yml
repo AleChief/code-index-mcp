@@ -1,0 +1,17 @@
+name: Verify new
+on:
+  push:
+    branches: ['ci/verify-new']
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix: { v: ['1.27.0', '1.26.0'] }
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          mkdir -p ~/b && curl -sSfL https://github.com/Regsorm/code-index-mcp/releases/download/v${{ matrix.v }}/bsl-indexer-linux-x64.tar.gz | tar xz -C ~/b
+          export PATH=~/b:$PATH SRC=$PWD; bsl-indexer --version; bash .verify/run.sh

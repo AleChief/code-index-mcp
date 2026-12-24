@@ -1,0 +1,4 @@
+{"result":{"depth":1,"direction":"incoming","found":true,"limit":100,"object":"Document.SalesOrder"}}
+"attributes":{},"counts":{}
+"direction":"callees","edge_count":3
+{"result":{"error":"unknown section 'links'","hint":"Допустимые значения: data_refs, code_usages, role_rights."}}
