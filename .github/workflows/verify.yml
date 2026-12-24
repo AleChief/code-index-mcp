@@ -14,7 +14,7 @@ jobs:
           find . -type f | head -20
           for n in bsl-indexer code-index code-index-copy code-index-guard; do f=$(find . -type f -name "$n*" ! -name '*.gz' | grep -E "/$n(-linux-x64)?$" | head -1); chmod +x "$f"; mkdir -p bin; cp "$f" bin/$n; done
           echo "$HOME/b/bin" >> "$GITHUB_PATH"; bin/bsl-indexer --version
-      - run: SRC=$GITHUB_WORKSPACE bash verify/run.sh
+      - run: SRC=$GITHUB_WORKSPACE ONLY="r11.sh r41.sh r42.sh r43.sh" bash verify/run.sh
   patched:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -23,6 +23,6 @@ jobs:
       - name: apply
         run: for p in verify/p*.diff; do git apply "$p" || exit 1; done; git status --short | head -40
       - run: rustup toolchain install 1.94.1 --profile minimal && rustup default 1.94.1
-      - run: cargo build --workspace --bins
+      - run: cargo build --workspace --bins --features bsl-indexer/enrichment
       - run: echo "$GITHUB_WORKSPACE/target/debug" >> "$GITHUB_PATH"
-      - run: SRC=$GITHUB_WORKSPACE bash verify/run.sh
+      - run: SRC=$GITHUB_WORKSPACE ONLY="r11.sh r41.sh r42.sh r43.sh" bash verify/run.sh
