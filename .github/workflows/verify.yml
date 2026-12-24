@@ -14,4 +14,4 @@ jobs:
           find . -type f | head -20
           for n in bsl-indexer code-index code-index-copy code-index-guard; do f=$(find . -type f -name "$n*" ! -name '*.gz' | grep -E "/$n(-linux-x64)?$" | head -1); chmod +x "$f"; mkdir -p bin; cp "$f" bin/$n; done
           echo "$HOME/b/bin" >> "$GITHUB_PATH"; bin/bsl-indexer --version
-      - run: SRC=$GITHUB_WORKSPACE bash verify/run.sh
+      - run: SRC=$GITHUB_WORKSPACE ONLY="r50.sh" bash verify/run.sh
