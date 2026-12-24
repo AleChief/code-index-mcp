@@ -7,6 +7,16 @@ Versioning — [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- `get_callers`, `find_path` and `get_call_tree` answer under the daemon for Python, Rust, Go, Java, JavaScript and TypeScript. Previously they returned `indexing` forever. 1C tools called for a folder in another language answer with an error naming the language.
+- `get_callers` finds common form handlers when the configuration dump is in the repository root.
+- `git_show_file` on a directory answers with an error instead of the directory listing.
+- `grep_body` with an invalid expression and `search_function` with an invalid `path_glob` return the error as valid JSON.
+- `search_terms` answers a query syntax error with an error instead of "0 matches".
+- `query_call_sites` with `min_depth` above 255 no longer returns shallower calls.
+- Fractional numbers in tool answers keep their last digits.
+
 ## [1.27.0] - 2026-12-24
 
 ### Added

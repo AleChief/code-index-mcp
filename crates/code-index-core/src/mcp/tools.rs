@@ -200,6 +200,29 @@ pub fn format_unavailable(value: ToolUnavailable) -> String {
     }
 }
 
+/// Инструмент расширения вызван для репозитория другого языка: данных для него
+/// нет и не появится, поэтому отвечаем ошибкой, а не «слой досчитывается» и не
+/// отсутствием таблиц. Язык берём у процессора — по нему же надстройку собирал
+/// демон; репозиторий без процессора не отклоняем.
+pub(crate) fn language_mismatch_response(
+    tool: &str,
+    applicable: Option<&[&str]>,
+    repo: &str,
+    entry: &RepoEntry,
+) -> Option<serde_json::Value> {
+    let applicable = applicable?;
+    let language = entry.processor.as_ref()?.name();
+    if applicable.contains(&language) {
+        return None;
+    }
+    Some(serde_json::json!({
+        "error": format!(
+            "{tool} работает только с репозиториями на языке {}, а язык репозитория '{repo}' — {language}",
+            applicable.join(", ")
+        ),
+    }))
+}
+
 /// Тяжёлый слой надстройки репо ещё строится? Тогда extension-tools отдают
 /// структурированное «слой в работе» вместо неполных метаданных/термов/графа.
 ///
@@ -441,7 +464,7 @@ macro_rules! acquire_storage {
     (@result $result:expr) => {
         match $result {
             Ok(s) => s,
-            Err(e) => return format!("{{\"error\": \"storage pool: {}\"}}", e),
+            Err(e) => return error_json(format_args!("storage pool: {e}")),
         }
     };
 }
@@ -505,6 +528,12 @@ where
     out
 }
 
+/// Ответ об ошибке. Собирает его serde: в тексте причины бывают кавычки и
+/// переводы строк, и подстановка в готовую строку дала бы неверный JSON.
+fn error_json(message: impl std::fmt::Display) -> String {
+    serde_json::json!({ "error": message.to_string() }).to_string()
+}
+
 fn to_json<T: serde::Serialize>(value: &T) -> String {
     // Второй (помимо `wrap_with_meta_extra`) путь сериализации модель-facing
     // ответов: stat_file/get_stats/health/local_stats отдают плоский JSON без
@@ -512,7 +541,7 @@ fn to_json<T: serde::Serialize>(value: &T) -> String {
     // класса A был исчерпывающим (stat_file несёт content_hash/indexed_at).
     let mut v = match serde_json::to_value(value) {
         Ok(v) => v,
-        Err(e) => return format!("{{\"error\": \"Сериализация: {}\"}}", e),
+        Err(e) => return error_json(format_args!("Сериализация: {e}")),
     };
     strip_plumbing_recursive(&mut v);
     serde_json::to_string(&v).unwrap_or_else(|e| format!("{{\"error\": \"Сериализация: {}\"}}", e))
@@ -588,7 +617,7 @@ pub(crate) fn wrap_with_meta_extra<T: serde::Serialize>(
     }
     let mut result_value = match serde_json::to_value(result) {
         Ok(v) => v,
-        Err(e) => return format!("{{\"error\": \"Сериализация result: {}\"}}", e),
+        Err(e) => return error_json(format_args!("Сериализация result: {e}")),
     };
     // Срез внутренних техполей (класс A: id/хэши/таймстемпы) ДО пристёгивания
     // `_meta`. Бесполезны модели в любом core-инструменте, амплифицируются
@@ -973,7 +1002,7 @@ pub async fn search_function(
     };
     let matcher = match path_glob.as_deref().map(build_path_matcher).transpose() {
         Ok(m) => m,
-        Err(e) => return format!("{{\"error\": \"path_glob: {}\"}}", e),
+        Err(e) => return error_json(format_args!("path_glob: {e}")),
     };
     let in_path = path_glob
         .as_deref()
@@ -3837,7 +3866,7 @@ pub async fn grep_body(
             };
             wrap_with_meta_hint(&storage, &payload, deps, hint.as_deref())
         }
-        Err(e) => format!("{{\"error\": \"grep_body: {}\"}}", e),
+        Err(e) => error_json(format_args!("grep_body: {e}")),
     }
 }
 
