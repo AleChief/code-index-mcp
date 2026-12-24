@@ -3,7 +3,7 @@ on: {push: {branches: ['ci/verify-*']}}
 permissions: {contents: read}
 jobs:
   release:
-    strategy: {fail-fast: false, matrix: {o: ["e1 e2", "e3", "e4", "e5", "e6"]}}
+    strategy: {fail-fast: false, matrix: {o: ["1", "2"]}}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -15,4 +15,4 @@ jobs:
           find . -type f | head -20
           for n in bsl-indexer code-index code-index-copy code-index-guard; do f=$(find . -type f -name "$n*" ! -name '*.gz' | grep -E "/$n(-linux-x64)?$" | head -1); chmod +x "$f"; mkdir -p bin; cp "$f" bin/$n; done
           echo "$HOME/b/bin" >> "$GITHUB_PATH"; bin/bsl-indexer --version
-      - run: ONLY="${{ matrix.o }}" bash verify/erun.sh
+      - run: bash verify/race.sh
