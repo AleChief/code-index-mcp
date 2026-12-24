@@ -7,6 +7,14 @@ Versioning — [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Repeated `index` after `Configuration.xml` is deleted removes the configuration objects from the database. Previously they stayed until `--force`.
+- A file whose content became binary is removed from the index. Previously search kept returning the old text, also under the daemon.
+- `ConfigDumpInfo.xml` cut off between tags is an error, like one cut off inside a tag. Previously the part that was read was taken for the whole list.
+- `enrich` without `--reenrich` processes procedures that only have the words computed during indexing. Previously it found none, and after a failure the only option was to redo everything.
+- `search_terms` does not return procedures of deleted files by the words `enrich` gave them. A `code-index-copy` copy no longer keeps such words either.
+
 ## [1.27.0] - 2026-12-24
 
 ### Added

@@ -1232,7 +1232,8 @@ pub(crate) fn update_code_usages_for_file(
 
 /// Per-file обновление механических термов для одного `.bsl`: снести свои
 /// (`mech:%`) строки файла и пересобрать по текущему состоянию `functions`
-/// (или просто снести, если файл удалён). LLM-строки не трогаются.
+/// (или просто снести, если файл удалён). LLM-строки не трогаются, пока файл
+/// существует: у удалённого беречь их не для чего.
 pub(crate) fn update_procedure_terms_for_file(
     repo_root: &Path,
     conn: &rusqlite::Connection,
@@ -1254,12 +1255,14 @@ pub(crate) fn update_procedure_terms_for_file(
     // signature LIKE 'mech:%' остаётся доп-фильтром уже на строках одного файла.
     let pk_lo = format!("{}::", rel);
     let pk_hi = format!("{}:;", rel);
+    let exists = bsl_path.is_file();
     conn.execute(
         "DELETE FROM procedure_enrichment \
-         WHERE repo = ?1 AND proc_key >= ?2 AND proc_key < ?3 AND signature LIKE 'mech:%'",
-        params![REPO_DEFAULT, &pk_lo, &pk_hi],
+         WHERE repo = ?1 AND proc_key >= ?2 AND proc_key < ?3 \
+           AND (NOT ?4 OR signature LIKE 'mech:%')",
+        params![REPO_DEFAULT, &pk_lo, &pk_hi, exists],
     )?;
-    if bsl_path.is_file() {
+    if exists {
         let procs: Vec<(String, i64)> = {
             let mut stmt = conn.prepare(
                 "SELECT f.name, COALESCE(f.line_start, 0) FROM functions f \
