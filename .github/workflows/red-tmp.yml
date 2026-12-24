@@ -1,0 +1,32 @@
+name: v7-red
+on:
+  push:
+    branches: ["ci/v7-red*"]
+permissions:
+  contents: read
+jobs:
+  red:
+    name: ${{ matrix.b }} ${{ matrix.i }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {b: call-graph-languages, i: 0, n: 3}
+          - {b: call-graph-languages, i: 1, n: 3}
+          - {b: call-graph-languages, i: 2, n: 3}
+          - {b: run-and-deploy, i: 0, n: 2}
+          - {b: run-and-deploy, i: 1, n: 2}
+    steps:
+      - uses: actions/checkout@v5
+      - run: cp red.sh red.tsv /tmp/
+      - uses: actions/checkout@v5
+        with:
+          ref: fix/${{ matrix.b }}
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@1.94.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: v7-red-${{ matrix.b }}
+      - run: bash /tmp/red.sh ${{ matrix.b }} ${{ matrix.i }} ${{ matrix.n }}
