@@ -1,0 +1,17 @@
+name: verify
+on: {push: {branches: ['ci/verify-*']}}
+permissions: {contents: read}
+jobs:
+  merged:
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.94.1 --profile minimal && rustup default 1.94.1
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --no-run
+      - run: cargo build --workspace --bins --features bsl-indexer/enrichment
+      - run: echo "$GITHUB_WORKSPACE/target/debug" >> "$GITHUB_PATH"
+      - run: SRC=$GITHUB_WORKSPACE bash verify/run.sh
+      - run: bash tests/docker_entrypoint.sh
+      - run: cargo test --workspace
