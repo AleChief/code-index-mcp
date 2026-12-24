@@ -72,4 +72,73 @@ namespace app {
         assert!(result.functions.iter().any(|f| f.name == "start"));
         assert!(result.calls.iter().any(|c| c.callee == "init"));
     }
+
+    /// Вызовы с пространством имён и с параметрами шаблона дают одно ребро с
+    /// голым именем, а приведения типов вызовами не считаются.
+    #[test]
+    fn test_parse_cpp_qualified_and_template_calls() {
+        let parser = CppParser::new();
+        let source = r#"
+void m() {
+    ns::inNs();
+    a::b::inDeep();
+    ::inGlobal();
+    inTpl<int>(1);
+    ns::inNsTpl<int>(1);
+    p->inMember<int>(2);
+    plain();
+    static_cast<int>(inCast());
+    dynamic_cast<A*>(p);
+    const_cast<A*>(p);
+    reinterpret_cast<A*>(p);
+}
+"#;
+        let result = parser.parse(source, "test.cpp").unwrap();
+        let names: Vec<&str> = result.calls.iter().map(|c| c.callee.as_str()).collect();
+        assert_eq!(
+            names,
+            ["inNs", "inDeep", "inGlobal", "inTpl", "inNsTpl", "inMember", "plain", "inCast"]
+        );
+        assert!(result.calls.iter().all(|c| c.caller == "m"));
+    }
+
+    /// Операции записываются под своим именем, а не под именем параметра.
+    #[test]
+    fn test_parse_cpp_operators() {
+        let parser = CppParser::new();
+        let source = r#"
+struct T {
+    operator bool() { return true; }
+    operator const char*() const { return text; }
+    T& operator=(const T& other) { return *this; }
+    int operator()(int x) { return x; }
+};
+T operator+(T a, T b) { return a; }
+T T::operator-(T b) { return b; }
+void T::method(int c) { }
+template <class T> Vec<T>& Vec<T>::operator=(const Vec<T>& other) { return *this; }
+template <class T> void Vec<T>::push(T value) { }
+"#;
+        let result = parser.parse(source, "test.cpp").unwrap();
+        let names: Vec<&str> = result.functions.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "operator bool",
+                "operator const char*",
+                "operator=",
+                "operator()",
+                "operator+",
+                "operator-",
+                "method",
+                "operator=",
+                "push",
+            ]
+        );
+        assert_eq!(
+            result.functions[0].qualified_name.as_deref(),
+            Some("T::operator bool")
+        );
+        assert_eq!(result.functions[4].args.as_deref(), Some("(T a, T b)"));
+    }
 }

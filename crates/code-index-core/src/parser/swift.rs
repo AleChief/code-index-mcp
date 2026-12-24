@@ -141,10 +141,10 @@ fn visit_node(
         | "protocol_function_declaration"
         | "init_declaration"
         | "deinit_declaration" => {
-            visit_function(node, ctx, class_name);
+            visit_function(node, ctx, class_name, depth);
         }
         "class_declaration" | "protocol_declaration" => {
-            visit_class(node, ctx);
+            visit_class(node, ctx, depth);
         }
         "import_declaration" => {
             visit_import(node, ctx);
@@ -176,7 +176,12 @@ fn visit_node(
 }
 
 /// Обработать function_declaration / init_declaration / deinit_declaration
-fn visit_function(node: tree_sitter::Node, ctx: &mut VisitContext, class_name: Option<&str>) {
+fn visit_function(
+    node: tree_sitter::Node,
+    ctx: &mut VisitContext,
+    class_name: Option<&str>,
+    depth: usize,
+) {
     let source = ctx.source;
 
     // У deinit имени нет — используем само ключевое слово
@@ -227,13 +232,13 @@ fn visit_function(node: tree_sitter::Node, ctx: &mut VisitContext, class_name: O
     if let Some(body_node) = body_node {
         let mut cursor = body_node.walk();
         for child in body_node.children(&mut cursor) {
-            visit_node(child, ctx, class_name, Some(&name), false, 1);
+            visit_node(child, ctx, class_name, Some(&name), false, depth + 1);
         }
     }
 }
 
 /// Обработать class_declaration (class/struct/enum/extension/actor) и protocol_declaration
-fn visit_class(node: tree_sitter::Node, ctx: &mut VisitContext) {
+fn visit_class(node: tree_sitter::Node, ctx: &mut VisitContext, depth: usize) {
     let source = ctx.source;
 
     let name = node
@@ -279,7 +284,7 @@ fn visit_class(node: tree_sitter::Node, ctx: &mut VisitContext) {
     if let Some(body_node) = node.child_by_field_name("body") {
         let mut cursor = body_node.walk();
         for child in body_node.children(&mut cursor) {
-            visit_node(child, ctx, Some(&name), None, false, 1);
+            visit_node(child, ctx, Some(&name), None, false, depth + 1);
         }
     }
 }
@@ -544,5 +549,26 @@ func retryCount() -> Int {
         assert!(result.variables.iter().any(|v| v.name == "maxRetries"));
         assert!(!result.variables.iter().any(|v| v.name == "local"));
         assert!(result.functions.iter().any(|f| f.name == "retryCount"));
+    }
+
+    /// Вызов в составе выражения грамматика разбирает как `(!f)(x)` и
+    /// `(a + g)(x)`, но вызывается в них `f` и `g`.
+    #[test]
+    fn test_parse_calls_inside_expressions() {
+        let parser = SwiftParser::new();
+        let source = r#"
+func m(x: Int) {
+    let a = !inNot(x)
+    let b = 1 + inSum(x)
+    let c = 1 - obj.inMember(x)
+    Foo<Int>.inGeneric(1)
+    let d = (x + y)
+}
+"#;
+        let result = parser.parse(source, "test.swift").unwrap();
+        let mut names: Vec<&str> = result.calls.iter().map(|c| c.callee.as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["inGeneric", "inMember", "inNot", "inSum"]);
+        assert!(result.calls.iter().all(|c| c.caller == "m"));
     }
 }

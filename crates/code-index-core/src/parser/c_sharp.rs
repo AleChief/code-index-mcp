@@ -136,14 +136,14 @@ fn visit_node(
         | "constructor_declaration"
         | "destructor_declaration"
         | "local_function_statement" => {
-            visit_function(node, ctx, class_name);
+            visit_function(node, ctx, class_name, depth);
         }
         "class_declaration"
         | "interface_declaration"
         | "struct_declaration"
         | "enum_declaration"
         | "record_declaration" => {
-            visit_class(node, ctx);
+            visit_class(node, ctx, depth);
         }
         "using_directive" => {
             visit_using(node, ctx);
@@ -169,7 +169,12 @@ fn visit_node(
 }
 
 /// Обработать method_declaration / constructor_declaration / local_function_statement
-fn visit_function(node: tree_sitter::Node, ctx: &mut VisitContext, class_name: Option<&str>) {
+fn visit_function(
+    node: tree_sitter::Node,
+    ctx: &mut VisitContext,
+    class_name: Option<&str>,
+    depth: usize,
+) {
     let source = ctx.source;
 
     let name = node
@@ -219,13 +224,13 @@ fn visit_function(node: tree_sitter::Node, ctx: &mut VisitContext, class_name: O
     if let Some(body_node) = body_node {
         let mut cursor = body_node.walk();
         for child in body_node.children(&mut cursor) {
-            visit_node(child, ctx, class_name, Some(&name), 1);
+            visit_node(child, ctx, class_name, Some(&name), depth + 1);
         }
     }
 }
 
 /// Обработать class/interface/struct/enum/record
-fn visit_class(node: tree_sitter::Node, ctx: &mut VisitContext) {
+fn visit_class(node: tree_sitter::Node, ctx: &mut VisitContext, depth: usize) {
     let source = ctx.source;
 
     let name = node
@@ -260,7 +265,7 @@ fn visit_class(node: tree_sitter::Node, ctx: &mut VisitContext) {
     if let Some(body_node) = node.child_by_field_name("body") {
         let mut cursor = body_node.walk();
         for child in body_node.children(&mut cursor) {
-            visit_node(child, ctx, Some(&name), None, 1);
+            visit_node(child, ctx, Some(&name), None, depth + 1);
         }
     }
 }
@@ -278,7 +283,10 @@ fn visit_using(node: tree_sitter::Node, ctx: &mut VisitContext) {
     let mut module: Option<String> = None;
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        if child.is_named() && Some(child.id()) != alias_node.map(|n| n.id()) {
+        if child.is_named()
+            && child.kind() != "comment"
+            && Some(child.id()) != alias_node.map(|n| n.id())
+        {
             module = Some(node_text(child, source).to_string());
         }
     }
@@ -490,5 +498,22 @@ enum Color { Red, Green }
         assert!(result.classes.iter().any(|c| c.name == "Point"));
         assert!(result.classes.iter().any(|c| c.name == "Color"));
         assert!(result.variables.iter().any(|v| v.name == "X"));
+    }
+
+    /// Комментарий внутри `using` не становится именем модуля.
+    #[test]
+    fn test_parse_using_with_comment() {
+        let parser = CSharpParser::new();
+        let source = "using System /* c */;\nusing Alias = Foo.Bar /* d */;\n";
+        let result = parser.parse(source, "test.cs").unwrap();
+        let imports: Vec<(Option<&str>, Option<&str>)> = result
+            .imports
+            .iter()
+            .map(|i| (i.module.as_deref(), i.alias.as_deref()))
+            .collect();
+        assert_eq!(
+            imports,
+            [(Some("System"), None), (Some("Foo.Bar"), Some("Alias"))]
+        );
     }
 }

@@ -36,6 +36,11 @@ const NAME_FIELD_BY_KIND: &[(&str, &str)] = &[
     ("qualified_name", "name"),           // Java, PHP: Ns\func
     ("navigation_expression", "suffix"),  // Swift: obj.method
     ("navigation_suffix", "suffix"),      // Swift: хвост navigation_expression
+    ("qualified_identifier", "name"),     // C++: ns::func
+    ("template_function", "name"),        // C++: func<T>
+    ("template_method", "name"),          // C++: obj.func<T>
+    ("prefix_expression", "target"),      // Swift: !func(x) разобрано как (!func)(x)
+    ("additive_expression", "rhs"),       // Swift: a + func(x) разобрано как (a + func)(x)
 ];
 
 /// Узлы-обёртки, у которых имя лежит глубже и берётся без выбора поля.
@@ -57,6 +62,11 @@ const MAX_UNWRAP_STEPS: usize = 16;
 /// оказывался текст выражения, который всё равно не находился поиском.
 pub fn callee_name(node: Node, source: &[u8]) -> Option<String> {
     let mut cur = node;
+    // TypeScript: `await load<T>(1)` грамматика разбирает как `(await load)<T>(1)`.
+    // Только без скобок: в `(await handler)(1)` вызывается результат ожидания.
+    if cur.kind() == "await_expression" {
+        cur = cur.named_child(0)?;
+    }
 
     for _ in 0..MAX_UNWRAP_STEPS {
         if let Some(inner) = unwrap_transparent(cur) {
