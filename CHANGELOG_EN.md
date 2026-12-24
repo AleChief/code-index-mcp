@@ -7,6 +7,11 @@ Versioning — [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- A file with thousands of nested functions or classes no longer crashes the daemon: traversal depth is counted across the whole file instead of restarting in every declaration.
+- `code-index-guard` no longer hangs on a command whose variables double each other: a part longer than 128 KiB is not expanded and the hook lets it through.
+
 ## [1.27.0] - 2026-12-24
 
 ### Added

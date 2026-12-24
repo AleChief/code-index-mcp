@@ -291,4 +291,61 @@ mod tests {
         assert!(get_parser_for_extension("swift").is_some());
         assert!(get_parser_for_extension("cob").is_none());
     }
+
+    /// Вложенные объявления раньше начинали счёт глубины заново, и файл в
+    /// десятки килобайт переполнял стек потока вместе со всем процессом.
+    #[test]
+    fn deeply_nested_declarations_do_not_overflow_the_stack() {
+        let nested =
+            |n: usize, open: &str, close: &str| format!("{}{}", open.repeat(n), close.repeat(n));
+        let python = |n: usize| -> String {
+            (0..n)
+                .map(|i| format!("{}def f():\n", " ".repeat(i)))
+                .chain([format!("{}pass\n", " ".repeat(n))])
+                .collect()
+        };
+        for ext in [
+            "c", "cpp", "cs", "php", "rb", "swift", "java", "js", "ts", "rs", "py",
+        ] {
+            let source = |n: usize| match ext {
+                "c" => nested(n, "void f(){", "}"),
+                "cpp" => nested(n, "struct A{", "};"),
+                "cs" | "swift" => nested(n, "class A{", "}"),
+                "php" => format!("<?php {}", nested(n, "function f(){", "}")),
+                "rb" => nested(n, "class A\n", "end\n"),
+                "java" => nested(n, "class A{void f(){", "}}"),
+                "rs" => nested(n, "fn f(){", "}"),
+                "py" => python(n),
+                _ => nested(n, "function f(){", "}"),
+            };
+            let parser = get_parser_for_extension(ext).unwrap();
+            let declared = |n: usize| {
+                let result = parser.parse(&source(n), "deep").unwrap();
+                result.functions.len().max(result.classes.len())
+            };
+            assert_eq!(declared(50), 50, ".{ext}: обычная вложенность");
+            let deep = declared(1500);
+            assert!((50..1500).contains(&deep), ".{ext}: {deep}");
+        }
+    }
+
+    /// Имя функции C ищется в деклараторе своей рекурсией.
+    #[test]
+    fn deeply_nested_c_declarator_does_not_overflow_the_stack() {
+        let parser = get_parser_for_extension("c").unwrap();
+        for (open, close) in [("(", ")"), ("*", "")] {
+            let source = |n: usize| {
+                format!(
+                    "int {}f{}(void) {{ g(); }}\nint ok(void) {{ return 0; }}\n",
+                    open.repeat(n),
+                    close.repeat(n)
+                )
+            };
+            let shallow = parser.parse(&source(50), "a.c").unwrap();
+            let names: Vec<_> = shallow.functions.iter().map(|f| f.name.as_str()).collect();
+            assert_eq!(names, ["f", "ok"], "{open}");
+            let deep = parser.parse(&source(20_000), "a.c").unwrap();
+            assert!(deep.functions.iter().all(|f| f.name != "f"), "{open}");
+        }
+    }
 }

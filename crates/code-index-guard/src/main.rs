@@ -798,9 +798,14 @@ fn home_dir() -> Option<String> {
     Some(fold_path(norm.trim_end_matches('/')))
 }
 
+/// Предел длины звена после подстановки. Цепочка `b=$a$a; c=$b$b; …` удваивает значение на
+/// каждом шаге: без предела команда в полкилобайта занимала хук на десятки секунд.
+const MAX_EXPANDED_LEN: usize = 128 * 1024;
+
 /// Подставляет known-переменные в звено: `$root` и `${root}`. Длинные имена первыми,
 /// иначе `$a` испортил бы `$abc`. Неизвестные подстановки остаются как есть — по ним
-/// вызывающий воздерживается.
+/// вызывающий воздерживается. Так же остаётся звено, которое после подстановки стало бы
+/// длиннее [`MAX_EXPANDED_LEN`].
 fn expand_vars(text: &str, vars: &std::collections::HashMap<String, String>) -> String {
     if vars.is_empty() || !text.contains('$') {
         return text.to_string();
@@ -810,9 +815,16 @@ fn expand_vars(text: &str, vars: &std::collections::HashMap<String, String>) -> 
     let mut out = text.to_string();
     for name in names {
         let value = &vars[name];
-        out = out
-            .replace(&format!("${{{name}}}"), value)
-            .replace(&format!("${name}"), value);
+        for reference in [format!("${{{name}}}"), format!("${name}")] {
+            let count = out.matches(&reference).count();
+            if count == 0 {
+                continue;
+            }
+            if out.len() + count * value.len() > MAX_EXPANDED_LEN {
+                return text.to_string();
+            }
+            out = out.replace(&reference, value);
+        }
     }
     out
 }
@@ -1904,6 +1916,38 @@ mod msys_tests {
         assert_eq!(normalize_msys_drives("/tmp/foo"), "/tmp/foo");
         assert_eq!(normalize_msys_drives("/home/user"), "/home/user");
         assert_eq!(normalize_msys_drives("abc/c/def"), "abc/c/def");
+    }
+}
+
+#[cfg(test)]
+mod expand_vars_tests {
+    use super::{expand_vars, parse_assignment};
+    use std::collections::HashMap;
+
+    #[test]
+    fn known_variables_are_expanded() {
+        let vars = HashMap::from([
+            ("a".to_string(), "x".to_string()),
+            ("abc".to_string(), "/srv/other".to_string()),
+        ]);
+        assert_eq!(expand_vars("ls $abc/${a} $b", &vars), "ls /srv/other/x $b");
+    }
+
+    /// Значение удваивается на каждом шаге. После предела подстановки нет, и
+    /// переменная остаётся неизвестной, как взятая из окружения.
+    #[test]
+    fn doubling_chain_stops_at_the_limit() {
+        let mut vars = HashMap::from([("v0".to_string(), "xx".to_string())]);
+        for i in 1..22 {
+            let link = format!("v{i}=$v{0}$v{0}", i - 1);
+            let part = expand_vars(&link, &vars);
+            assert!(part.len() <= 128 * 1024, "шаг {i}: {}", part.len());
+            if let Some((name, value)) = parse_assignment(&part, false) {
+                vars.insert(name, value);
+            }
+        }
+        assert!(vars.contains_key("v10"), "короткие значения подставляются");
+        assert_eq!(expand_vars("cat $v21", &vars), "cat $v21");
     }
 }
 
