@@ -1,1 +1,3 @@
-{"result":{"fts_query":"\"order","hint":"0 совпадений. Триграммный поиск: запрос должен быть ≥3 символов; попробуйте другую словоформу/корень слова ('провед' вместо 'проведение'), синоним понятия или OR-комбинацию. Точное имя символа → find_symbol/get_function.","query":"\"order","results":[],"rows_unreadable":1,"rows_unreadable
+ответ: нет
+сервер завершился, код -6
+memory allocation of 4294967296 bytes failed

@@ -1,4 +1,0 @@
-    "bases": "extends Base implements One",
-    "bases": "interface extends J",
-inShort: [{"id":1,"file_id":1,"caller":"g","callee":"inShort","line":3}]
-inAwait: [{"id":2,"file_id":1,"caller":"m","callee":"inAwait","line":4}]

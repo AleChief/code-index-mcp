@@ -1,2 +1,2 @@
-FAIL: tools/list mismatch: missing=[], extra=['get_dcs_schema', 'get_line_context', 'get_node_structure', 'git_changed_files', 'git_changed_functions', 'git_changes_by_object', 'git_diff', 'git_log', 'git_show_file', 'posting_map', 'query_call_sites']
-ИТОГО по 1 репо: 1OK    11skip  8FAIL
+копия: код 6
+правки: fatal: not a git repository: …/src/.git/worktrees/disk

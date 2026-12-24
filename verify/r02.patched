@@ -1,4 +1,0 @@
-inMethod: [{"id":1,"file_id":1,"caller":"run","callee":"inMethod","line":1}]
-inArrow: [{"id":3,"file_id":1,"caller":"f","callee":"inArrow","line":2}]
-inShort: [{"id":4,"file_id":1,"caller":"g","callee":"inShort","line":3}]
-inExpr: [{"id":5,"file_id":1,"caller":"h","callee":"inExpr","line":4}]

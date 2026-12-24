@@ -1,3 +1,2 @@
-[('B.java', 'B', 'extends extends Base implements One', None), ('a.rb', 'R', None, None), ('A.cs', 'A', None, None)]
-[('a.c', '<stdlib.h>'), ('A.cs', '/* c */')]
-[('a.php', 'b', 'exit'), ('a.rb', 'm', 'a')]
+[bsl-indexer] запуск MCP HTTP serve на 0.0.0.0:9003 (/mcp)…
+демон остался

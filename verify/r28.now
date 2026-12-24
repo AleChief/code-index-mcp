@@ -1,2 +1,2 @@
-[bsl-indexer] запуск MCP HTTP serve на 0.0.0.0:9003 (/mcp)…
-демон остался
+git ls-files -z: fatal: cannot change to 'dst': No such file or directory
+код 5

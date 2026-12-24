@@ -1,3 +1,0 @@
-inStatic: [{"id":2,"file_id":1,"caller":"<module>","callee":"inStatic","line":1}]
-inAssert: [{"id":3,"file_id":1,"caller":"m","callee":"inAssert","line":2}]
-inPrint: [{"id":4,"file_id":1,"caller":"m","callee":"inPrint","line":2}]

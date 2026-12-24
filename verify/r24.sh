@@ -1,1 +1,6 @@
-mini c; up c bsl; for d in 255 256; do echo "min_depth=$d: $(mcp query_call_sites '{"repo":"r","path":"Documents/SalesOrder/Ext/ObjectModule.bsl","min_depth":'$d'}' | grep -o '"count":[0-9]*')"; done; down
+mkdir p; echo 'def f(): pass' > p/a.py; up p python
+check() { python3 -c 'import json,sys; t=sys.stdin.read()
+try: json.loads(t); print("верный JSON:", t.strip())
+except ValueError as e: print("не JSON:", t.strip())'; }
+mcp grep_body '{"repo":"r","regex":"\"["}' | check
+mcp search_function '{"repo":"r","query":"f","path_glob":"\"["}' | check; down

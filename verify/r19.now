@@ -1,1 +1,2 @@
-{"result":{"fts_query":"\"модели\"","query":"модели","results":[{"proc_key":"CommonModules/Новый/Ext/Module.bsl::Черновик","score":-1.774099426079343,"signature":"gpt-x",
+{"layer":"extras","message":"Досчитывается слой надстройки (метаданные/термы/граф). Инстру
+[('extras_build_complete', '0')]

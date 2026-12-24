@@ -1,4 +1,0 @@
-inVar: [{"id":1,"file_id":1,"caller":"<module>","callee":"inVar","line":2}]
-inShort: [{"id":2,"file_id":1,"caller":"main","callee":"inShort","line":4}]
-inIf: [{"id":3,"file_id":1,"caller":"main","callee":"inIf","line":5}]
-inClosure: [{"id":4,"file_id":1,"caller":"main","callee":"inClosure","line":6}]

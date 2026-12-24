@@ -1,4 +1,5 @@
-cd $SRC; PYTHONDONTWRITEBYTECODE=1 python3 tests/mcp_full_acceptance.py --binary $(which bsl-indexer) --report /dev/null 2>&1 | tail -1
-cd - >/dev/null; mkdir p; echo 'def f(): pass' > p/a.py; up p python
-bsl-indexer serve --transport http --port 18098 --config $CODE_INDEX_HOME/daemon.toml >/dev/null 2>&1 & SP=$!; sleep 2
-python3 $SRC/scripts/test_phase1_e2e.py --url http://127.0.0.1:18098/mcp 2>&1 | grep "ИТОГО"; kill $SP; down
+g() { git -c user.name=t -c user.email=t@t "$@"; }
+mkdir -p src/.code-index; (cd src; g init -q; echo 'def f(): pass' > a.py; g add a.py; g commit -qm 1); echo "не база" > src/.code-index/index.db
+g -C src worktree add -q -b feature $PWD/disk; echo 'staged' > disk/a.py; g -C disk add a.py; mv disk away      # папка временно недоступна
+code-index-copy src $PWD/dst --worktree --branch b1 >/dev/null 2>&1; echo "копия: код $?"
+mv away disk; echo "правки: $(g -C disk status --short 2>&1)"

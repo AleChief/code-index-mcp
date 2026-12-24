@@ -1,5 +1,6 @@
-mkdir p; cd p; echo 'class B extends Base implements One { }' > B.java; printf 'using System /* c */;\nclass A { }\n' > A.cs
-printf '#define X \n#include <stdio.h>\n#include <stdlib.h>\n' > a.c; printf '<?php\nfunction a($x) { exit(1); }\nfunction b($x) { $x or exit(1); }\n' > a.php
-printf '# doc\nclass R\nend if x\ndef m\n  x = a&B\nend\n' > a.rb; cd ..; idx p
-sql p "select f.path, c.name, c.bases, c.docstring from classes c join files f on f.id=c.file_id"; sql p "select f.path, i.module from imports i join files f on f.id=i.file_id"
-sql p "select f.path, c.caller, c.callee from calls c join files f on f.id=c.file_id"
+mkdir bin h; : > h/daemon.toml; cat > bin/bsl-indexer <<'B'
+#!/bin/bash
+if [ "$1" = daemon ]; then echo {} > $CODE_INDEX_HOME/daemon.json; echo $$ > $CODE_INDEX_HOME/pid; exec sleep 30; else sleep 1; exit 3; fi
+B
+chmod +x bin/bsl-indexer; PATH=$PWD/bin:$PATH CODE_INDEX_HOME=$PWD/h bash $SRC/deploy/docker/entrypoint.sh > out 2>&1; tail -1 out
+sleep 0.5; grep -q "^State:.[SR]" /proc/$(cat h/pid)/status 2>/dev/null && { echo "демон остался"; kill $(cat h/pid); } || echo "демон остановлен"

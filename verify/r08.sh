@@ -1,5 +1,7 @@
-mkdir p; echo 'def old(): pass' > p/a.py; echo 'def b(): pass' > p/b.py; up p python
-st() { bsl-indexer daemon status --json | grep '"status"' | tail -1; }
-echo 'def edited(): pass' > p/a.py; chmod 000 p/a.py; sleep 3; echo "a.py закрыт:   $(st)"
-echo 'def b2(): pass' > p/b.py; sleep 3;                       echo "правка b.py:   $(st)"
-chmod 644 p/a.py; echo "на диске: $(cat p/a.py); в индексе: $(code-index query old --path p 2>/dev/null | grep строки)"; down
+mkdir -p c/CommonTemplates/Схема/Ext; T=c/CommonTemplates/Схема/Ext/Template.xml
+echo '<?xml version="1.0"?><MetaDataObject><Configuration><ChildObjects><CommonTemplate>Схема</CommonTemplate></ChildObjects></Configuration></MetaDataObject>' > c/Configuration.xml
+echo '<?xml version="1.0"?><MetaDataObject><CommonTemplate><Properties><Name>Схема</Name></Properties></CommonTemplate></MetaDataObject>' > c/CommonTemplates/Схема.xml
+echo '<DataCompositionSchema/>' > $T; up c bsl
+python3 -c 'n=100000; print("<DataCompositionSchema>"+"<a>"*n+"</a>"*n+"</DataCompositionSchema>")' > $T
+for i in $(seq 100); do kill -0 $DP 2>/dev/null || break; sleep 0.1; done   # ждать падения до 10 с
+kill -0 $DP 2>/dev/null && { echo "демон жив"; down; } || { echo "демон упал"; tail -2 $CODE_INDEX_HOME/out.log; }

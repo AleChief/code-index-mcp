@@ -1,3 +1,3 @@
-a.py закрыт:         "status": "error",
-правка b.py:         "status": "ready",
-на диске: def edited(): pass; в индексе:     old  ()  строки 1-1  (file_id=1)
+демон упал
+thread 'tokio-rt-worker' (4777) has overflowed its stack
+fatal runtime error: stack overflow, aborting

@@ -1,6 +1,2 @@
-{"error": "grep_body: regex parse error:
-    "[
-     ^
-error: unclosed character class"}
-
-json.decoder.JSONDecodeError: Invalid control character at: line 1 column 41 (char 40)
+{"content":"tree 034cd0069dfaab15a1f318e090a90da7221d2e46:sub\n\na.py","line_end":3,"line_
+{"content":"tree 034cd0069dfaab15a1f318e090a90da7221d2e46:sub/\n\na.py","line_end":3,"line

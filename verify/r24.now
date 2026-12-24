@@ -1,2 +1,5 @@
-min_depth=255: "count":0
-min_depth=256: "count":1
+не JSON: {"error": "grep_body: regex parse error:
+    "[
+     ^
+error: unclosed character class"}
+не JSON: {"error": "path_glob: невалидный glob '"[': error parsing glob '"[': unclosed character class; missing ']'"}

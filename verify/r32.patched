@@ -1,3 +1,0 @@
-[('B.java', 'B', 'extends Base implements One', None), ('a.rb', 'R', None, None), ('A.cs', 'A', None, None)]
-[('a.c', '<stdlib.h>'), ('A.cs', 'System')]
-[('a.php', 'b', 'exit'), ('a.rb', 'm', 'a')]

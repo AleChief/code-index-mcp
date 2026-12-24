@@ -1,2 +1,3 @@
-без кавычек: (пропуск)
-в кавычках:  "permissionDecision":"deny"
+a.py закрыт:   "status":"error"
+правка b.py:   "status":"ready"
+в индексе:     [('b2',), ('old',)]

@@ -1,2 +1,1 @@
-mkdir src; (cd src; git init -q; echo 'def f(): pass' > a.py; git add -A; git -c user.name=t -c user.email=t@t commit -qm 1); idx src
-code-index-copy src dst --worktree --branch b1 2>&1 | grep "^git"; echo "код ${PIPESTATUS[0]}"
+mini c; up c bsl; for d in 255 256; do echo "min_depth=$d: $(mcp query_call_sites '{"repo":"r","path":"Documents/SalesOrder/Ext/ObjectModule.bsl","min_depth":'$d'}' | grep -o '"count":[0-9]*')"; done; down

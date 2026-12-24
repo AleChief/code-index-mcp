@@ -8,9 +8,10 @@ up() { printf '[daemon]\nhttp_port = 0\n[[paths]]\npath = "%s"\nalias = "r"\nlan
   bsl-indexer daemon run > $CODE_INDEX_HOME/out.log 2>&1 & DP=$!
   until bsl-indexer daemon status --json 2>/dev/null | grep -q '"ready"'; do sleep 0.2; done; }
 down() { kill $DP; wait $DP 2>/dev/null; }
+port() { for i in $(seq 100); do (: > /dev/tcp/${2:-127.0.0.1}/$1) 2>/dev/null && break; sleep 0.1; done; }          # port ПОРТ: ждать сервер
 mcp() { { echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}'
           echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'                       # mcp ИНСТРУМЕНТ JSON
-          echo "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}"; sleep 1
+          echo "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}"; sleep 2
         } | bsl-indexer serve --config $CODE_INDEX_HOME/daemon.toml 2>/dev/null | grep '"id":2' |
         python3 -c 'import json,sys; print(json.loads(sys.stdin.read())["result"]["content"][0]["text"])'; }
 mini() { PYTHONDONTWRITEBYTECODE=1 python3 -c 'import sys; sys.path.insert(0,sys.argv[1]+"/tests"); import mcp_full_acceptance as m; from pathlib import Path
