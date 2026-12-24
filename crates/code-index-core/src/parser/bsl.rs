@@ -563,7 +563,7 @@ pub(crate) fn method_key(name: &str) -> String {
 /// 1-based строка. Строки и комментарии замаскированы (`Процедура` в литерале
 /// объявлением не считается); заголовок без скобки на той же строке пропускается.
 fn declared_methods(source: &str) -> Vec<(String, usize)> {
-    let masked = bsl_parse::mask_strings_and_comments(source);
+    let masked = bsl_parse::mask_strings_and_comments(source.trim_start_matches('\u{feff}'));
     let mut out = Vec::new();
     for (index, line) in masked.lines().enumerate() {
         let mut words = line.split_whitespace();
@@ -1474,6 +1474,17 @@ EndProcedure";
             incomplete.line.is_some_and(|line| (5..=8).contains(&line)),
             "{incomplete:?}"
         );
+    }
+
+    /// #184: потерянная процедура с первой строки файла названа и с меткой BOM.
+    #[test]
+    fn lost_first_line_method_is_reported_after_bom() {
+        for bom in ["", "\u{feff}"] {
+            let source = format!("{bom}Процедура А()\nКонецПроцедуры\nФункция Б()\nКонецФункции");
+            let lost = lost_declarations(&source, &[], None, "").unwrap();
+            assert_eq!(lost.missing, ["А", "Б"], "{source:?}");
+            assert_eq!(lost.line, Some(1), "{source:?}");
+        }
     }
 
     #[test]

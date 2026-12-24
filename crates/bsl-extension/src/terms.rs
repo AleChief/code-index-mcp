@@ -147,7 +147,11 @@ pub fn extract_leading_comment<S: AsRef<str>>(lines: &[S], line_start: usize) ->
     // line_start 1-based → индекс строки процедуры = line_start-1; выше неё — line_start-2.
     let mut i = line_start - 2;
     loop {
-        let t = lines.get(i)?.as_ref().trim();
+        let mut t = lines.get(i)?.as_ref().trim();
+        if i == 0 {
+            // Конфигуратор начинает файл с метки BOM, а для `trim` она не пробел.
+            t = t.trim_start_matches('\u{feff}').trim_start();
+        }
         if t.starts_with("//") {
             let body = t.trim_start_matches('/').trim();
             // Декоративный разделитель («////////», «//====») — пропустить.
@@ -295,6 +299,43 @@ mod tests {
         );
         // Нет комментария над строкой 1.
         assert_eq!(extract_leading_comment(&lines, 1), None);
+    }
+
+    /// #184: метка BOM в начале файла не прячет первую строку комментария.
+    #[test]
+    fn bom_does_not_hide_first_comment_line() {
+        for bom in ["", "\u{feff}"] {
+            let first = format!("{bom}// Отправляет уведомление.");
+            let lines = [first.as_str(), "// Поддерживает вложения.", "Процедура А()"];
+            assert_eq!(
+                extract_leading_comment(&lines, 3).as_deref(),
+                Some("Отправляет уведомление. Поддерживает вложения."),
+                "{first:?}"
+            );
+            // Комментарий из одной строки, между ним и процедурой директива.
+            let lines = [first.as_str(), "&НаСервере", "Процедура А()"];
+            assert_eq!(
+                extract_leading_comment(&lines, 3).as_deref(),
+                Some("Отправляет уведомление."),
+                "{first:?}"
+            );
+            // Первая строка не комментарий: в текст она не попадает.
+            let region = format!("{bom}#Область А");
+            let lines = [region.as_str(), "// Текст.", "Процедура А()"];
+            assert_eq!(
+                extract_leading_comment(&lines, 3).as_deref(),
+                Some("Текст."),
+                "{region:?}"
+            );
+        }
+        // Метка снимается только в начале файла.
+        let lines = [
+            "// Чужой.",
+            "\u{feff}// Текст.",
+            "// Свой.",
+            "Процедура А()",
+        ];
+        assert_eq!(extract_leading_comment(&lines, 4).as_deref(), Some("Свой."));
     }
 
     #[test]

@@ -1039,7 +1039,7 @@ pub fn mask_strings_and_comments(src: &str) -> String {
 /// внутри строкового литерала объявлением не станет. Имя берётся до первой
 /// открывающей скобки; строки без скобки игнорируются.
 pub fn scan_declarations(source: &str) -> HashSet<String> {
-    let cleaned = mask_strings_and_comments(source);
+    let cleaned = mask_strings_and_comments(source.trim_start_matches('\u{feff}'));
     let mut names = HashSet::new();
     for line in cleaned.lines() {
         let trimmed = line.trim_start();
@@ -1073,6 +1073,14 @@ fn text_declaration_scan_accepts_async_modifiers() {
         names,
         ["обработать", "load", "sync"].map(String::from).into()
     );
+}
+
+/// #184: объявление на первой строке файла с меткой BOM.
+#[cfg(test)]
+#[test]
+fn text_declaration_scan_accepts_bom() {
+    let names = scan_declarations("\u{feff}Процедура Первая()\nФункция Вторая()");
+    assert_eq!(names, ["первая", "вторая"].map(String::from).into());
 }
 
 /// Имена процедур и функций, объявленных в модуле (в нижнем регистре).

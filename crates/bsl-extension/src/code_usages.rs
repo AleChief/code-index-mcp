@@ -2278,7 +2278,8 @@ pub fn extract_code_usages(content: &str) -> Vec<CodeUsage> {
         let mut aliases: HashMap<String, Vec<(usize, usize)>> = HashMap::new();
         let mut last_keyword = None;
         let mut ordinal = 0;
-        for raw in content.split('\n') {
+        // С меткой BOM `#Если` на первой строке не узнаётся.
+        for raw in content.trim_start_matches('\u{feff}').split('\n') {
             let raw = raw.strip_suffix('\r').unwrap_or(raw);
             let (code, strings, carry) = scan_line(raw, in_string);
             in_string = carry;
@@ -3927,12 +3928,17 @@ mod tests {
                 vec![5],
             ),
         ] {
-            let actual: Vec<_> = extract_code_usages(&src)
-                .into_iter()
-                .filter(|row| row.usage_kind == "ref_type" && row.object_ref == "Catalog.Products")
-                .map(|row| row.line)
-                .collect();
-            assert_eq!(actual, expected, "{src}");
+            // Директива на первой строке файла, в том числе после метки BOM (#184).
+            for src in [format!("\u{feff}{src}"), src] {
+                let actual: Vec<_> = extract_code_usages(&src)
+                    .into_iter()
+                    .filter(|row| {
+                        row.usage_kind == "ref_type" && row.object_ref == "Catalog.Products"
+                    })
+                    .map(|row| row.line)
+                    .collect();
+                assert_eq!(actual, expected, "{src:?}");
+            }
         }
     }
 
