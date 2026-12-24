@@ -13,17 +13,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {b: call-graph-languages, i: 0, n: 3}
-          - {b: call-graph-languages, i: 1, n: 3}
-          - {b: call-graph-languages, i: 2, n: 3}
-          - {b: run-and-deploy, i: 0, n: 2}
-          - {b: run-and-deploy, i: 1, n: 2}
+          - {f: copy-and-limits, b: copy-limits, i: 0, n: 3}
+          - {f: copy-and-limits, b: copy-limits, i: 1, n: 3}
+          - {f: copy-and-limits, b: copy-limits, i: 2, n: 3}
+          - {f: call-graph-languages, b: call-graph-languages, i: 0, n: 1}
+          - {f: open-half-built-index, b: open-half-built-index, i: 0, n: 1}
     steps:
       - uses: actions/checkout@v5
       - run: cp red.sh red.tsv /tmp/
       - uses: actions/checkout@v5
         with:
-          ref: fix/${{ matrix.b }}
+          ref: fix/${{ matrix.f }}
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@1.94.1
       - uses: Swatinem/rust-cache@v2
