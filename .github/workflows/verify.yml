@@ -3,7 +3,7 @@ on: {push: {branches: ['ci/verify-*']}}
 permissions: {contents: read}
 jobs:
   release:
-    strategy: {fail-fast: false, matrix: {o: ["r08.sh r18.sh r23.sh", "r29.sh r30.sh r35.sh", "r24.sh r25.sh r19.sh r14.sh r09.sh r13.sh", "r12.sh r15.sh r16.sh r31.sh r33.sh r34.sh", "r01.sh r02.sh r03.sh r04.sh r05.sh r06.sh r07.sh r10.sh", "r11.sh r17.sh r20.sh r21.sh r22.sh r26.sh r27.sh r28.sh", "r32.sh r36.sh r37.sh r38.sh r39.sh r40.sh r41.sh"]}}
+    strategy: {fail-fast: false, matrix: {o: ["e1 e2", "e3", "e4", "e5", "e6"]}}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -15,4 +15,4 @@ jobs:
           find . -type f | head -20
           for n in bsl-indexer code-index code-index-copy code-index-guard; do f=$(find . -type f -name "$n*" ! -name '*.gz' | grep -E "/$n(-linux-x64)?$" | head -1); chmod +x "$f"; mkdir -p bin; cp "$f" bin/$n; done
           echo "$HOME/b/bin" >> "$GITHUB_PATH"; bin/bsl-indexer --version
-      - run: SRC=$GITHUB_WORKSPACE ONLY="${{ matrix.o }}" bash verify/run.sh
+      - run: ONLY="${{ matrix.o }}" bash verify/erun.sh
