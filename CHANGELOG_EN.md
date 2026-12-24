@@ -7,6 +7,17 @@ Versioning — [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Go: the call graph includes calls to the right of `:=`, in `if x := f()`, inside a function value and in package variable values.
+- JavaScript: the call graph includes calls from class methods and arrow functions, methods have their parameters, and `const f = function () {…}` is recorded as a function rather than a variable.
+- TypeScript: classes and interfaces have their base types (`bases`), the call graph includes calls in `x => f(x)` and `await f<T>()`, and `const f = function () {…}` is recorded as a function.
+- C++: the call graph includes namespace-qualified calls and calls with explicit template arguments: `ns::f()`, `f<T>()`, `p->f<T>()`.
+- Rust: the call graph includes calls inside macros (`assert_eq!(f(), 1)`, `vec![f()]`) and in `static` and `const` values. Inside a macro, a call is a lowercase name immediately followed by parentheses.
+- C++: operators are recorded under their own name (`operator+`, `operator bool`). Previously `operator+` took the name of its parameter and conversion operators were missing.
+- Swift: the call graph includes `!f(x)`, `a + f(x)` and `Foo<Int>.f(x)`.
+- Java: the word `extends` is no longer doubled in `bases`. C#: a comment inside `using` is not recorded as the module name.
+
 ## [1.27.0] - 2026-12-24
 
 ### Added

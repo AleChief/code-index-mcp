@@ -95,8 +95,17 @@ fn find_descendant_by_kind<'a>(
 /// до identifier / field_identifier.
 fn declarator_name(node: tree_sitter::Node, source: &[u8]) -> Option<String> {
     match node.kind() {
-        "identifier" | "field_identifier" | "type_identifier" => {
+        "identifier" | "field_identifier" | "type_identifier" | "operator_name" => {
             Some(node_text(node, source).to_string())
+        }
+        // C++: `operator bool()`. Имя — всё до скобок с параметрами, вместе с
+        // `const` и `*`: `operator const char*`.
+        "operator_cast" => {
+            let params = node
+                .child_by_field_name("declarator")
+                .and_then(|d| find_descendant_by_kind(d, "parameter_list"))?;
+            let name = std::str::from_utf8(&source[node.start_byte()..params.start_byte()]).ok()?;
+            Some(name.trim_end().to_string())
         }
         _ => {
             if let Some(d) = node.child_by_field_name("declarator") {
@@ -284,6 +293,14 @@ fn visit_call(node: tree_sitter::Node, ctx: &mut VisitContext, current_func: Opt
         Some(name) => name,
         None => return,
     };
+    // `static_cast<T>(x)` грамматика разбирает как вызов шаблона, но это
+    // приведение типа, а не функция. Вызовы внутри скобок обходятся отдельно.
+    if matches!(
+        callee.as_str(),
+        "static_cast" | "dynamic_cast" | "const_cast" | "reinterpret_cast"
+    ) {
+        return;
+    }
 
     let caller = current_func.unwrap_or("<module>").to_string();
     ctx.calls.push(ParsedCall {
