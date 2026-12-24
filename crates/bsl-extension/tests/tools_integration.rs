@@ -2532,6 +2532,51 @@ async fn search_terms_empty_query_returns_error() {
     );
 }
 
+/// Ошибка в синтаксисе FTS — отказ, а не «0 совпадений». Испорченная строка
+/// по-прежнему только считается: остальные отдаются.
+#[tokio::test]
+async fn search_terms_tells_rejected_query_from_unreadable_row() {
+    let (_tmp, storage) = fresh_storage();
+    seed_enrichment(&storage).await;
+    let rejected = run_tool(
+        &SearchTermsTool,
+        &storage,
+        serde_json::json!({"repo": REPO, "query": "\"заказ"}),
+    )
+    .await;
+    assert!(
+        rejected["error"]
+            .as_str()
+            .is_some_and(|e| e.contains("отвергнут")),
+        "{rejected}"
+    );
+    assert!(rejected.get("results").is_none(), "{rejected}");
+
+    storage
+        .get()
+        .await
+        .unwrap()
+        .conn()
+        .execute(
+            "UPDATE procedure_enrichment SET signature = x'00' \
+             WHERE proc_key = 'Продажи.СоздатьЗаказ'",
+            [],
+        )
+        .unwrap();
+    let partial = run_tool(
+        &SearchTermsTool,
+        &storage,
+        serde_json::json!({"repo": REPO, "query": "заказ OR журнал"}),
+    )
+    .await;
+    assert_eq!(partial["rows_unreadable"], 1, "{partial}");
+    assert_eq!(
+        partial["results"].as_array().map(Vec::len),
+        Some(1),
+        "{partial}"
+    );
+}
+
 #[tokio::test]
 async fn search_terms_respects_limit() {
     let (_tmp, storage) = fresh_storage();
@@ -2632,6 +2677,46 @@ async fn form_handler_binding_is_reported_as_caller() {
             .contains("ФормаЭлемента"),
         "в caller должна быть видна форма"
     );
+}
+
+/// Выгрузка в корне репозитория: путь начинается с `CommonForms/`, слева от
+/// папки ничего нет. Общий модуль с тем же именем процедуры формой не считается.
+#[tokio::test]
+async fn common_form_handler_is_found_with_and_without_a_parent_folder() {
+    for prefix in ["", "base/"] {
+        let (_tmp, storage) = fresh_storage();
+        let s = storage.get().await.unwrap();
+        let conn = s.conn();
+        for module in [
+            "CommonForms/ФормаА/Ext/Form/Module.bsl",
+            "CommonModules/CommonForms/Ext/Module.bsl",
+        ] {
+            conn.execute(
+                "INSERT INTO files (path, content_hash, language) VALUES (?1, 'h', 'bsl')",
+                params![format!("{prefix}{module}")],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO functions (file_id, name, line_start, line_end) \
+                 VALUES (?1, 'ПриОткрытииА', 1, 2)",
+                params![conn.last_insert_rowid()],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO metadata_forms (repo, owner_full_name, form_name, handlers_json) \
+             VALUES (?1, 'CommonForms.ФормаА', 'ФормаА', ?2)",
+            params![
+                REPO,
+                serde_json::json!([{"event": "OnOpen", "handler": "ПриОткрытииА"}]).to_string()
+            ],
+        )
+        .unwrap();
+
+        let found = bsl_extension::form_bindings::form_bindings(&s, "ПриОткрытииА");
+        assert_eq!(found.len(), 1, "{prefix:?}: {found:?}");
+        assert_eq!(found[0]["kind"], "form_binding", "{prefix:?}: {found:?}");
+    }
 }
 
 #[tokio::test]
@@ -2901,6 +2986,21 @@ async fn query_call_sites_finds_calls_in_modules_missing_from_partial_graph() {
     assert_eq!(res["count"], 2, "{res}");
     assert_eq!(res["calls"][0]["path"], first, "{res}");
     assert_eq!(res["calls"][1]["path"], second, "{res}");
+}
+
+/// Глубина больше 255 не превращается в маленькую.
+#[tokio::test]
+async fn query_call_sites_does_not_wrap_min_depth() {
+    let (_tmp, storage) = fresh_storage();
+    seed_platform_call_in_loop(&storage, 1).await;
+    for (min_depth, count) in [(0, 1), (1, 1), (255, 0), (256, 0), (257, 0)] {
+        let res = run_query_call_sites(
+            &storage,
+            serde_json::json!({"callee": "ЗаписьЖурналаРегистрации", "min_depth": min_depth}),
+        )
+        .await;
+        assert_eq!(res["count"], count, "min_depth={min_depth}: {res}");
+    }
 }
 
 /// Кандидатов больше потолка разбора — ответ обязан это сказать.
