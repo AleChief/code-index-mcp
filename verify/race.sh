@@ -13,9 +13,9 @@ for name, sql in sqlite3.connect("donor/.code-index/index.db").execute("select n
 P
   printf '[daemon]\nhttp_port = 0\n[[paths]]\npath = "%s"\nalias = "r"\nlanguage = "python"\n' $PWD/$1 > $CODE_INDEX_HOME/daemon.toml
   bsl-indexer daemon run > log 2>&1 & DP=$!; sleep 6
-  bsl-indexer daemon status --json | grep '"status"' | tail -1 | tr -d ' ,'
+  bsl-indexer daemon status --json | grep '"status"' | tail -1 | tr -d ' ,' | tee status
   grep -o 'Storage::open_auto.*' log | head -1
-  { echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}'
+  grep -q ready status && { echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}'
     echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'
     echo '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_function","arguments":{"repo":"r","query":"needle"}}}'; sleep 2
   } | bsl-indexer serve --config $CODE_INDEX_HOME/daemon.toml 2>/dev/null | grep '"id":2' |
@@ -23,4 +23,4 @@ P
   kill $DP; wait $DP 2>/dev/null; }
 
 echo "== нет только триггеров"; try p1 file_parse_issues
-echo "== есть только files"; try p2 files | head -2
+echo "== есть только files"; try p2 files
