@@ -1,0 +1,29 @@
+name: v7-red
+on:
+  push:
+    branches: ["ci/v7-red*"]
+permissions:
+  contents: read
+jobs:
+  red:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with: {ref: fix/extras-after-revert}
+      - uses: dtolnay/rust-toolchain@1.94.1
+      - uses: Swatinem/rust-cache@v2
+      - name: with the fix
+        run: |
+          cargo test --locked -p bsl-extension --lib возврат_ 2>&1 | tee g.txt
+          grep -q "test result: ok. 2 passed" g.txt
+      - name: without the reset after an EDT project
+        run: |
+          python3 - <<'P'
+          for p,a in (("crates/bsl-extension/src/index_extras.rs","        ExtrasResume::forget(conn)?;\n"),("crates/bsl-extension/src/index_extras/incremental.rs","        ExtrasResume::forget(storage.conn())?;\n        return run_edt_incremental")):
+              s=open(p,encoding="utf-8",newline="").read(); assert s.count(a)==1; open(p,"w",encoding="utf-8",newline="").write(s.replace(a,"        return run_edt_incremental" if "return" in a else ""))
+          P
+          git diff --stat; test -n "$(git diff)"
+          cargo test --locked -p bsl-extension --lib возврат_ 2>&1 | tee r.txt || true
+          grep "возврат_выгрузки_после_проекта_edt_пересобирает_слой ... FAILED" r.txt
+          grep "возврат_файла_после_точечного_обновления_пересобирает_слой ... ok" r.txt
