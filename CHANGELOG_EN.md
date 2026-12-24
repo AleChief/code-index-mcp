@@ -7,6 +7,15 @@ Versioning — [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- HTTP answers are no longer delayed by 40 ms: `serve` and the daemon enable `TCP_NODELAY` on accepted connections.
+- On Linux and macOS `code-index-guard` lets through a command with a quoted path outside the index (`ls "/other/folder"`). Previously it was denied, while the unquoted form passed.
+- When the daemon adds a folder language, it no longer truncates `daemon.toml` on a full disk: the new text is written next to it and moved into place.
+- A repository whose own folder is named `build`, `dist`, `target` or another excluded name is indexed. Previously the index was silently empty.
+- `code-index-copy --worktree` accepts a relative destination. Previously the worktree was created inside the source and the command failed.
+- Docker: when the daemon or `serve` fails, `entrypoint.sh` stops the other process. Previously the script ended before that line.
+
 ## [1.27.0] - 2026-12-24
 
 ### Added

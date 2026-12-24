@@ -1421,14 +1421,16 @@ fn ls_targets_are_files(link: &str, base: &str) -> bool {
 }
 
 /// true → команда содержит явный путь-аргумент: Windows-диск (':/'), home ('~/')
-/// или Unix-absolute токен ('/...'). Гейт cwd-fallback в decide_bash: если путь
+/// или Unix-absolute токен ('/...'), в том числе в кавычках. Гейт cwd-fallback в decide_bash: если путь
 /// задан явно, подменять его на индексированный cwd сессии нельзя (иначе
 /// 'ls ~/.claude/...' и 'ls /tmp' из repo-cwd ложно блокировались).
 fn has_explicit_path(lower: &str) -> bool {
     if lower.contains(":/") || lower.contains("~/") {
         return true;
     }
-    lower.split_whitespace().any(|tok| tok.starts_with('/'))
+    lower
+        .split_whitespace()
+        .any(|tok| tok.trim_start_matches(['"', '\'']).starts_with('/'))
 }
 
 /// true → `prefix` встречается в команде на границе пути (после него '/' либо
@@ -1904,6 +1906,27 @@ mod msys_tests {
         assert_eq!(normalize_msys_drives("/tmp/foo"), "/tmp/foo");
         assert_eq!(normalize_msys_drives("/home/user"), "/home/user");
         assert_eq!(normalize_msys_drives("abc/c/def"), "abc/c/def");
+    }
+}
+
+#[cfg(test)]
+mod explicit_path_tests {
+    use super::has_explicit_path;
+
+    #[test]
+    fn absolute_path_is_seen_with_and_without_quotes() {
+        for cmd in [
+            "ls -la /srv/other",
+            "ls -la \"/srv/other\"",
+            "ls -la '/srv/other dir'",
+            "ls ~/x",
+            "ls \"c:/other\"",
+        ] {
+            assert!(has_explicit_path(cmd), "{cmd}");
+        }
+        for cmd in ["ls", "ls src/a", "ls \"src/a\"", "grep -rn \"a/b\" ."] {
+            assert!(!has_explicit_path(cmd), "{cmd}");
+        }
     }
 }
 
