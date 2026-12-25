@@ -1,0 +1,20 @@
+name: Scan starts
+on:
+  push:
+    branches: ['ci/scan-starts']
+permissions:
+  contents: read
+jobs:
+  starts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        n: [1, 2, 3, 4, 5]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - shell: bash
+        env: { PYTHONUTF8: '1' }
+        run: |
+          PY=$(command -v python3 || command -v python); $PY try/starts.py cimap 1.27.0 300
