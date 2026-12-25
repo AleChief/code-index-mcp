@@ -1,0 +1,26 @@
+name: Scan broken
+on:
+  push:
+    branches: ['ci/scan-broken']
+permissions:
+  contents: read
+jobs:
+  # ответы 1.27.0 испорчены намеренно, код возврата показывает, что сделает выпуск
+  broken:
+    strategy:
+      fail-fast: false
+      matrix:
+        cases: ['param type enum accepted', 'field shape killed_once', 'no_network no_network_broken scanner_bug']
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - shell: bash
+        run: |
+          set +e
+          python3 tests/release_scan/scan.py --release 1.27.0 --baseline no --out first > first.txt 2>&1 || cat first.txt
+          for case in ${{ matrix.cases }}; do
+            rm -rf out; python3 try/broken.py $case . > log.txt 2>&1; code=$?
+            echo "=== $case: код $code"
+            grep -vE '^ +(ошибка|мелочь|улучшение)!? ' log.txt | cut -c1-260 | head -24
+          done
+          exit 0
