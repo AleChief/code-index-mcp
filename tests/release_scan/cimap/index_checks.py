@@ -361,6 +361,8 @@ def incremental(lab: Lab, binary: Path, ws: Path, kind: str, wait: float = 30.0)
                 want = full_dump(binary, repo, ws / "full", lang)
                 deadline, delta = time.monotonic() + wait, {"?": 1}
                 while time.monotonic() < deadline:
+                    if st.alive():
+                        raise RuntimeError("база больше не обновится")
                     try:
                         delta = dbdump.diff(dbdump.dump(repo), want)
                     except (sqlite3.Error, FileNotFoundError):
@@ -379,6 +381,7 @@ def incremental(lab: Lab, binary: Path, ws: Path, kind: str, wait: float = 30.0)
                 lab.add(cid, f"Обновление = пересборка ({kind}): {name}", False, area="index", sev="crit", cause="server-down" if dead else f"incremental-{kind}",
                         expected="сценарий выполняется", actual=f"{type(exc).__name__}: {exc}" + (f"; упал процесс {dead}: {tail(ws / (dead[0] + '.log'), 5)}" if dead else ""))
                 if dead:
+                    lab.fallen.append(f"{ws.name}, шаг «{name}»: {dead}\n{tail(ws / (dead[0] + '.log'), 12)}")
                     return
 
 

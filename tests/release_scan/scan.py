@@ -63,6 +63,7 @@ def scan(binary: Path, source: Path | None, version: str, keep: bool) -> dict:
                 with stand:
                     stands.settle(stand)
                     lab.url = f"http://127.0.0.1:{stand.port}/mcp"
+                    lab.hung = stand.kill
                     lab.schema = {t["name"]: t for t in stand.client.list_tools()}
                     checks.run(lab, ws / "stand")
                     dead = stand.alive()
@@ -81,6 +82,7 @@ def scan(binary: Path, source: Path | None, version: str, keep: bool) -> dict:
                 checks.guard(lab, sources, "source")
             for j in jobs:
                 checks.guard(lab, j.result)
+            lab.add("server.edits", "Сервер и демон пережили правку файлов", not lab.fallen, area="tool", sev="crit", cause="server-down", expected="оба процесса работают", actual="\n".join(lab.fallen))
         return report.build(lab, static, ws / "stand", version, line, time.monotonic() - started)
     finally:
         if keep:
@@ -202,7 +204,7 @@ def main() -> int:
     print(f"\nКарта: {args.out / version / 'map.html'}")
     if new:
         print(f"Черновики issue по новым причинам ({len(new)}): {args.out / version / 'new_issues'}")
-    gaps += [f"{c['title']}. {c['actual']}" for c in rep["checks"] if c["cause"] == "scanner-crash" and c["status"] == "fail"]
+    gaps += [f"{c['title']}. {c['actual']}" for c in rep["checks"] if c["cause"] in ("scanner-blind", "scanner-crash") and c["status"] == "fail"]
     if base and any(c["id"] == "server.start" and c["status"] == "fail" for c in base["checks"]):
         gaps.append(f"Прошлая версия {base['version']} не запустилась, сравнивать не с чем")
     for text in gaps:

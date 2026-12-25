@@ -17,7 +17,7 @@ from .lab import AREAS, Lab
 HERE = Path(__file__).resolve().parent
 SEV = {"crit": 0, "major": 1, "minor": 2}
 DUMPS = ("poly", "hard", "cfg", "edt", "tricky")
-SERVER = ("server.start", "server.alive")
+SERVER = ("server.start", "server.alive", "server.edits")
 
 
 def build(lab: Lab, static: dict[str, Any], ws: Path, version: str, version_line: str, seconds: float) -> dict[str, Any]:

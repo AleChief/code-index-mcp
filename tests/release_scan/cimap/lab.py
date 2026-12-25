@@ -6,7 +6,7 @@ import fnmatch
 import json
 import re
 import threading
-from typing import Any
+from typing import Any, Callable
 
 from .server import McpClient
 
@@ -116,6 +116,9 @@ class Lab:
         self.calls: dict[str, Answer] = {}
         self.snap: dict[str, dict[str, Any]] = {}
         self.lock = threading.RLock()
+        self.late = 0          # сколько вызовов подряд остались без ответа
+        self.hung: Callable[[], None] = lambda: None  # остановить зависший сервер
+        self.fallen: list[str] = []  # упавшие временные серверы
 
     def has(self, tool: str, param: str | None = None) -> bool:
         t = self.schema.get(tool)
@@ -145,6 +148,9 @@ class Lab:
             raw = {"ok": False, "kind": "transport", "data": None, "text": f"{type(exc).__name__}: {exc}"}
         a = Answer(tool, args, raw)
         with self.lock:
+            self.late = self.late + 1 if raw["kind"] == "transport" and "timed out" in raw["text"] else 0
+            if self.late == 2:  # завис: дальше каждый вызов ждал бы столько же
+                self.hung()
             self.calls[key] = a
             if keep:
                 self.snap[key] = {"tool": tool, "args": args, "answer": re.sub(r"[^\"]*cimap-[a-z0-9_]+[\\/]+stand[\\/]*", "", a.norm())[:6000],

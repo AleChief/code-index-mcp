@@ -4,12 +4,18 @@ from __future__ import annotations
 
 import copy
 import http.client
+import socket
+import subprocess
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import scan
 from cimap import release, report
-from cimap.lab import fields
+from cimap.lab import Lab, fields
+from cimap.server import Stand, free_port
 
 
 def check(cid: str, status: str = "pass", **kw) -> dict:
@@ -156,6 +162,25 @@ class TwoRuns(unittest.TestCase):
         down, why = scan.stops(full, old, report.compare(full, old), [])
         self.assertEqual((down, why), (["server.alive"], {}))
 
+    def test_crash_while_editing_stays(self) -> None:
+        old, full, cut = (rep(v, check("server.edits")) for v in ("1.0.0", "1.1.0", "1.1.0"))
+        cut["checks"][1]["status"] = "fail"
+        report.crashed(full, cut)
+        self.assertEqual(scan.stops(full, old, report.compare(full, old), [])[0], ["server.edits"])
+
+
+class Hung(unittest.TestCase):
+    def test_two_timeouts_in_a_row(self) -> None:
+        good = {"ok": True, "kind": "json", "data": {}, "text": "{}"}
+        for replies, want in (([TimeoutError("timed out"), good, TimeoutError("timed out")], 0), ([TimeoutError("timed out")] * 3, 1), ([ConnectionRefusedError()] * 3, 0)):
+            lab = Lab("", [], [])
+            lab.hung = mock.Mock()
+            with self.subTest(replies), mock.patch("cimap.lab.McpClient") as client:
+                client.return_value.call.side_effect = replies
+                for n in range(3):
+                    lab.call("t", {"n": n})
+                self.assertEqual(lab.hung.call_count, want)
+
 
 class Summary(unittest.TestCase):
     def test_names_every_reason(self) -> None:
@@ -178,6 +203,30 @@ class Helpers(unittest.TestCase):
         for exc in (OSError("нет сети"), http.client.IncompleteRead(b"")):
             with self.subTest(exc), mock.patch("urllib.request.urlopen", side_effect=exc), mock.patch("time.sleep"):
                 self.assertRaises(release.Unavailable, release.fetch, "https://example.invalid/")
+
+    def test_taken_port_is_replaced(self) -> None:
+        """Порт заняли между выбором и запуском serve: это не сбой сервера, нужен другой порт."""
+        serve = ("import socket, sys, time\ntry:\n    s = socket.create_server(('127.0.0.1', int(sys.argv[1])))\n"
+                 "except OSError as e:\n    sys.exit(f'os error {getattr(e, \"winerror\", None) or e.errno}')\ntime.sleep(60)")
+
+        def spawn(stand: Stand, args: list, log: str) -> subprocess.Popen:
+            if args[0] == "daemon":
+                (stand.home / "daemon.json").write_text("{}", encoding="utf-8")
+            port = args[args.index("--port") + 1] if "--port" in args else "0"
+            handle = (stand.ws / log).open("ab")
+            stand.procs.append((subprocess.Popen([sys.executable, "-c", serve, port], stdout=handle, stderr=handle), handle))
+            return stand.procs[-1][0]
+
+        with tempfile.TemporaryDirectory() as tmp, socket.create_server(("127.0.0.1", 0)) as other:
+            taken, free = other.getsockname()[1], free_port()
+            stand = Stand(Path(sys.executable), Path(tmp), [{"alias": "a", "path": Path(tmp), "language": "python"}])
+            with mock.patch.object(Stand, "_spawn", spawn), mock.patch("cimap.server.McpClient"), \
+                    mock.patch("cimap.server.free_port", side_effect=[taken, free]), \
+                    mock.patch.object(Stand, "states", lambda s: {"a": "ready"} if s.port == free else {}):
+                try:
+                    self.assertEqual(stand.start(20).port, free)
+                finally:
+                    stand.stop()
 
 
 if __name__ == "__main__":

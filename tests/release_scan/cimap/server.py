@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -160,6 +161,19 @@ class Stand:
         self.write_config()
         daemon = self._spawn(["daemon", "run"], "daemon.log")
         self._wait(lambda: (self.home / "daemon.json").is_file(), daemon, ready_timeout, "daemon.log")
+        attempts = 5
+        while True:
+            try:
+                self._serve(ready_timeout)
+                self.wait_ready(ready_timeout)
+                return self
+            except Exception:
+                attempts -= 1
+                if not attempts or not self._port_taken():
+                    raise
+                self.procs.pop()[1].close()
+
+    def _serve(self, ready_timeout: float) -> None:
         self.port = free_port()
         serve = self._spawn(["serve", "--transport", "http", "--host", "127.0.0.1", "--port", str(self.port),
                              "--config", str(self.home / "daemon.toml")], "serve.log")
@@ -173,8 +187,14 @@ class Stand:
         self._wait(port_open, serve, ready_timeout, "serve.log")
         self.client = McpClient(f"http://127.0.0.1:{self.port}/mcp")
         self.client.connect()
-        self.wait_ready(ready_timeout)
-        return self
+
+    def _port_taken(self) -> bool:
+        """Порт заняли между free_port() и запуском serve: сервер исправен, нужен другой порт."""
+        try:
+            self.procs[-1][0].wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            return False
+        return bool(re.search(r"os error (98|48|10048|10013)\b", tail(self.ws / "serve.log")))
 
     def _wait(self, cond, proc: subprocess.Popen, timeout: float, log: str) -> None:
         deadline = time.monotonic() + timeout
@@ -213,6 +233,14 @@ class Stand:
         """Имена процессов, которые упали во время проверки."""
         names = ["daemon", "serve"]
         return [names[i] for i, (p, _) in enumerate(self.procs[:2]) if p.poll() is not None]
+
+    def kill(self) -> None:
+        """Остановить зависший сервер: дальше alive() покажет его как упавший."""
+        proc, log = self.procs[1]
+        log.write("сервер дважды подряд не ответил, сканер его остановил\n".encode())
+        log.flush()
+        proc.kill()
+        proc.wait()
 
     def stop(self) -> None:
         for proc, handle in reversed(self.procs):
