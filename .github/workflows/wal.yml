@@ -1,0 +1,38 @@
+name: WAL switch
+on:
+  push:
+    branches: ['ci/wal-proof']
+permissions:
+  contents: read
+jobs:
+  red:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
+      - uses: dtolnay/rust-toolchain@1.94.1
+      - run: |
+          git show HEAD~2:crates/code-index-core/src/storage/schema.rs > crates/code-index-core/src/storage/schema.rs
+          cargo test -p code-index-core --lib test_open_file_waits_for_writer_of_a_new_base
+  together:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.94.1
+      - run: cargo build --release -p bsl-indexer
+      - shell: bash
+        env: { PYTHONUTF8: '1', GH_TOKEN: '${{ github.token }}' }
+        run: |
+          PY=$(command -v python3 || command -v python); E=; A=bsl-indexer-linux-x64.tar.gz
+          [ "$RUNNER_OS" = Windows ] && { E=.exe; A=$(gh release view v1.27.0 -R Regsorm/code-index-mcp --json assets --jq '.assets[].name' | grep -i "bsl-indexer.*win.*zip$" | head -1); }
+          mkdir old; gh release download v1.27.0 -R Regsorm/code-index-mcp -p "$A" -D old
+          if [ "$RUNNER_OS" = Windows ]; then 7z x -oold "old/$A" > /dev/null; else tar xzf "old/$A" -C old; fi
+          OLD=$(find old -name "bsl-indexer$E" | head -1)
+          for n in 1 2; do
+            echo "== 1.27.0"; $PY try/together.py "$OLD" 60 8
+            echo "== с правкой"; $PY try/together.py "target/release/bsl-indexer$E" 60 8
+          done
