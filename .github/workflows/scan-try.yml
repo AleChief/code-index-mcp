@@ -1,0 +1,33 @@
+name: Scan try
+on:
+  push:
+    branches: ['ci/scan-try']
+permissions:
+  contents: read
+jobs:
+  # как в release.yml: архив из этого же прогона, затем проверка, затем публикация
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: curl -sSfLO https://github.com/Regsorm/code-index-mcp/releases/download/v1.27.0/bsl-indexer-linux-x64.tar.gz
+      - uses: actions/upload-artifact@v4
+        with: { name: bsl-indexer-linux-x64.tar.gz, path: bsl-indexer-linux-x64.tar.gz }
+  scan:
+    needs: build
+    uses: ./.github/workflows/release-scan.yml
+    with:
+      archive: bsl-indexer-linux-x64.tar.gz
+  # что скачала бы задача публикации: карты среди файлов быть не должно
+  files:
+    needs: [build, scan]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: artifacts, pattern: '!release-map', merge-multiple: true }
+      - run: ls -la artifacts; test "$(ls artifacts)" = bsl-indexer-linux-x64.tar.gz
+  release:
+    needs: [build, scan]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "публикация"

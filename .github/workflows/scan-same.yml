@@ -1,0 +1,36 @@
+name: Scan same
+on:
+  push:
+    branches: ['ci/scan-try']
+permissions:
+  contents: read
+jobs:
+  # одна и та же версия с собой: ничего не отвалилось, код 0
+  same:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        n: [1, 2, 3]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - shell: bash
+        run: |
+          PY=$(command -v python3 || command -v python); $PY --version
+          time $PY tests/release_scan/scan.py --release 1.27.0 --baseline no --out first
+          time $PY tests/release_scan/scan.py --release 1.27.0 --baseline first/1.27.0/report.json --out second | tee second.log
+          git status --short
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: 'same-${{ matrix.os }}-${{ matrix.n }}', path: 'second' }
+  # все открытые исправления вместе против 1.27.0
+  fixes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 -m unittest discover tests/release_scan
+      - run: |
+          gh run download 51705831994 -R ${{ github.repository }} -n all-fixes -D old-report
+          ls old-report/*
+        env: { GH_TOKEN: '${{ github.token }}' }
