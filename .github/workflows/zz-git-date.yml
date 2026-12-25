@@ -1,0 +1,36 @@
+name: Old git
+on:
+  push:
+    branches: ['ci/git-date']
+permissions:
+  contents: read
+jobs:
+  scan:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu:24.04', 'debian:12']
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    timeout-minutes: 30
+    steps:
+      - run: apt-get update -q > /dev/null && apt-get install -yq git python3 ca-certificates > /dev/null && git --version
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 1 }
+      - shell: bash
+        env: { PYTHONUTF8: '1' }
+        run: |
+          git config --global --add safe.directory '*'
+          for v in old new; do
+            cp -r tests/release_scan /tmp/$v
+            [ $v = old ] && sed -i 's/"--format=%H%n%cI%n%s", rev)/"--format=%H%n%cd%n%s", "--date=format:%Y-%m-%dT%H:%M:%SZ", rev)/' /tmp/old/cimap/whole.py
+            code=0; python3 /tmp/$v/scan.py --release 1.28.0 --baseline no --out /tmp/out-$v > /tmp/$v.txt 2>&1 || code=$?
+            echo "=== $v: код $code"
+            python3 - /tmp/out-$v <<'P'
+          import json, pathlib, sys
+          r = json.loads(next(pathlib.Path(sys.argv[1]).rglob("report.json")).read_text(encoding="utf-8"))
+          rows = r["checks"]
+          bad = [x["id"] for x in rows if x["status"] != "pass"]
+          print("git_*.whole не прошли:", [x for x in bad if x.startswith("git_") and ".whole" in x], "| всего не прошло", len(bad), "из", len(rows))
+          P
+          done
