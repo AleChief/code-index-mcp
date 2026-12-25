@@ -1,69 +1,18 @@
-name: Scan r3
+name: Scan base
 on:
   push:
-    branches: ['ci/scan-r3']
+    branches: ['ci/scan-base']
 permissions:
   contents: read
 jobs:
-  unit:
+  base:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-22.04, py: '3.9' }
-          - { os: ubuntu-latest, py: '3.14' }
-          - { os: windows-latest, py: '3.14' }
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with: { python-version: '${{ matrix.py }}' }
-      - run: python -m unittest discover tests/release_scan
-  same:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v5
-      - shell: bash
-        env: { PYTHONUTF8: '1' }
-        run: |
-          python tests/release_scan/scan.py --release 1.27.0 --baseline no --out first > first.txt 2>&1 || cat first.txt
-          bad=0
-          for i in 1 2 3 4; do
-            code=0; python tests/release_scan/scan.py --release 1.27.0 --baseline first/1.27.0/report.json --out out > log.txt 2>&1 || code=$?
-            echo "=== прогон $i: код $code"; [ $code = 0 ] || { bad=1; cut -c1-300 log.txt | head -40; }
-          done
-          exit $bad
-  previous:
+        kind: [plain, aborted]
+        n: [1, 2]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-      - run: |
-          code=0; python3 tests/release_scan/scan.py --release 1.27.0 --baseline 1.26.0 --out out > log.txt 2>&1 || code=$?
-          echo "код $code"; cut -c1-220 log.txt | head -30; [ $code = 1 ]
-  broken:
-    strategy:
-      fail-fast: false
-      matrix:
-        code: [new]
-        case: [daemon_killed_in_edits, serve_hung, tool_hung, daemon_hung_in_edits, blind, slow_index, previous_once]
-        include:
-          - { code: old, case: slow_index }
-          - { code: old, case: previous_once }
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v5
-      - shell: bash
-        run: |
-          set +e
-          git fetch -q --depth 1 origin 1e6c1541fa26f1268823f9dbe53accc7dd1dfd8d && git worktree add -q ../old 1e6c1541fa26f1268823f9dbe53accc7dd1dfd8d || exit 9
-          dir=.; [ ${{ matrix.code }} = old ] && dir=../old
-          python3 $dir/tests/release_scan/scan.py --release 1.27.0 --baseline no --out first > first.txt 2>&1 || cat first.txt
-          timeout ${{ matrix.code == 'old' && 480 || 900 }} python3 try/broken2.py ${{ matrix.case }} $dir > log.txt 2>&1; code=$?
-          echo "=== ${{ matrix.case }} ${{ matrix.code }}: код $code (124 - не дождались)"
-          grep -vE '^ +(ошибка|мелочь|улучшение)!? ' log.txt | cut -c1-300 | head -40; tail -2 log.txt
-          exit 0
+      - run: python3 try/base.py ${{ matrix.kind }}
