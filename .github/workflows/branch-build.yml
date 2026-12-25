@@ -1,0 +1,86 @@
+name: Branch build
+
+# Один и тот же прогон для трёх случаев: выпуск вызывает его до публикации
+# (release.yml), а вручную он проверяет сборку выбранной ветки до метки или
+# строит карту любой версии. Карта прикладывается к прогону и тогда, когда
+# нашлась поломка.
+on:
+  push:
+    branches: ['ci/scan-r4']
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Download the build
+        if: false
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ '' }}
+          path: build
+
+      # Сборка под старую glibc, как в release.yml, здесь не нужна: программа
+      # запускается на этом же раннере.
+      - name: Install Rust 1.94.1
+        if: true
+        uses: dtolnay/rust-toolchain@1.94.1
+
+      - uses: Swatinem/rust-cache@v2
+        if: true
+
+      - name: Build bsl-indexer
+        if: true
+        run: cargo build --release -p bsl-indexer --features enrichment
+
+      - name: Scan
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          ARCHIVE: ${{ '' }}
+          BUILD: ${{ true }}
+          RELEASE: ${{ '' }}
+          BASELINE: ${{ '' }}
+        run: |
+          args=(--out scan)
+          if [ -n "$ARCHIVE" ]; then
+            tar xzf "build/$ARCHIVE" -C build
+            args+=(--binary build/bsl-indexer --source .)
+          elif [ "$BUILD" = true ]; then
+            args+=(--binary target/release/bsl-indexer --source .)
+          elif [ -n "$RELEASE" ]; then
+            args+=(--release "$RELEASE")
+          fi
+          if [ -n "$BASELINE" ]; then
+            args+=(--baseline "$BASELINE")
+          fi
+          code=0
+          python3 tests/release_scan/scan.py "${args[@]}" 2>&1 | tee scan.log || code=$?
+          # 3 - сервер не упал, но проверено не всё, чаще всего не с чем сравнить:
+          # например, не скачался прошлый выпуск. Любой другой код останавливает.
+          if [ "$code" = 3 ]; then
+            echo "::warning::Сборка проверена, но не полностью: причина в журнале шага"
+            code=0
+          fi
+          exit "$code"
+
+      - name: Show the summary
+        if: always()
+        shell: bash
+        run: |
+          [ ! -f scan.log ] || { echo '```text'; cat scan.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the map
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-map
+          path: scan
+          if-no-files-found: ignore
+          overwrite: true

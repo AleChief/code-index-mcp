@@ -1,0 +1,126 @@
+name: Scan r4
+on:
+  push:
+    branches: ['ci/scan-r4']
+permissions:
+  contents: read
+env:
+  GITHUB_TOKEN: ${{ github.token }}
+jobs:
+  unit:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, py: '3.9' }
+          - { os: ubuntu-latest, py: '3.14' }
+          - { os: windows-latest, py: '3.14' }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with: { python-version: '${{ matrix.py }}' }
+      - run: python -m unittest discover tests/release_scan
+  same:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - shell: bash
+        env: { PYTHONUTF8: '1' }
+        run: |
+          python tests/release_scan/scan.py --release 1.28.0 --baseline no --out first > first.txt 2>&1 || cat first.txt
+          bad=0
+          for i in 1 2; do
+            code=0; python tests/release_scan/scan.py --release 1.28.0 --baseline first/1.28.0/report.json --out out > log.txt 2>&1 || code=$?
+            echo "=== прогон $i: код $code"; [ $code = 0 ] || { bad=1; cut -c1-300 log.txt | head -40; }
+          done
+          exit $bad
+  repeats:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - shell: bash
+        env: { PYTHONUTF8: '1' }
+        run: |
+          for i in 1 2 3 4 5 6 7 8; do python tests/release_scan/scan.py --release 1.28.0 --baseline no --out r$i > log.txt 2>&1 || true; done
+          python - <<'P'
+          import glob, json
+          reps = [{c["id"]: c for c in json.load(open(f, encoding="utf-8"))["checks"]} for f in sorted(glob.glob("r*/1.28.0/report.json"))]
+          runs = [{i: c["status"] for i, c in r.items()} for r in reps]
+          every = set().union(*runs)
+          odd = {i: [r.get(i) for r in runs] for i in every if len({r.get(i) for r in runs}) > 1}
+          print("ПОВТОРЫ", len(runs), "проверок", len(every), "разошлись", len(odd))
+          for i, v in sorted(odd.items()): print("РАЗНОЕ", i, v)
+          for i in sorted(odd):
+              for r in reps:
+                  if i in r and r[i]["status"] == "fail": print("ПРИЧИНА", i, str(r[i].get("actual"))[:700].replace("\n", " / "))
+          print("ВЛОЖЕННОСТЬ", {i: runs[0][i] for i in sorted(every) if i.startswith("crash.deep.")})
+          raise SystemExit(any(i.startswith("crash.deep.") for i in odd))
+          P
+  user_git:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - shell: bash
+        env: { PYTHONUTF8: '1' }
+        run: |
+          python tests/release_scan/scan.py --release 1.28.0 --baseline no --out first > first.txt 2>&1 || cat first.txt
+          here=$(pwd); [ "$RUNNER_OS" = Windows ] && here=$(cygpath -m "$here")
+          mkdir -p ../home/git; printf '*.py -diff\n*.bsl -diff\n' > ../home/git/attributes; printf '*.py\n*.bsl\n' > ../home/git/ignore
+          export XDG_CONFIG_HOME="$here/../home"; git config --global color.ui always; git config --global diff.noprefix true
+          git config --global user.name me; git config --global user.email me@example.invalid
+          git init -q -b main ../mine; cd ../mine; for i in 1 2 3; do echo $i > a.txt; git add a.txt; git commit -q -m "мой $i"; done
+          git worktree add -q -b side ../linked HEAD; cd ../linked; before=$(git for-each-ref; git -C ../mine config core.bare)
+          printf 'python %s/tests/release_scan/scan.py --release 1.28.0 --baseline %s/first/1.28.0/report.json --cache %s/tests/release_scan/cache --out %s/out > %s/log.txt 2>&1; echo $? > %s/code.txt\n' "$here" "$here" "$here" "$here" "$here" "$here" > ../run.sh
+          git rebase -q --force-rebase -x "sh $here/../run.sh" HEAD~1 || true
+          echo "=== из git rebase -x: код $(cat $here/code.txt), ждали 0"; grep -vE '^ +(ошибка|мелочь|улучшение)!? ' "$here/log.txt" | cut -c1-250 | head -20
+          git log --format=%s | head -5; git -C ../mine status --short; git -C ../mine config core.bare
+          [ "$(cat $here/code.txt)" = 0 ] && [ "$(git log --format=%s | grep -vc '^мой')" = 0 ] && [ "$(git -C ../mine config core.bare)" = false ] && git -C ../mine status > /dev/null
+  previous:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          code=0; python3 tests/release_scan/scan.py --release 1.28.0 --baseline 1.27.0 --out out > log.txt 2>&1 || code=$?
+          echo "код $code"; cut -c1-220 log.txt | head -40; [ $code = 1 ] || exit 1
+          python3 - <<'P'
+          import json
+          new, old = ({c["id"]: c["status"] for c in json.load(open(f"out/{v}/report.json", encoding="utf-8"))["checks"]} for v in ("1.28.0", "1.27.0"))
+          lost = sorted(i for i, s in old.items() if s == "pass" and new.get(i) != "pass")
+          print("ОТВАЛИЛОСЬ", lost, "СТАЛО ПРОХОДИТЬ", sum(s == "fail" and new.get(i) == "pass" for i, s in old.items()))
+          raise SystemExit(lost != ["edt.get_object_profile", "index.parity.metadata_objects"])
+          P
+          code=0; python3 tests/release_scan/scan.py --binary missing > log.txt 2>&1 || code=$?
+          echo "ошибка в ключах: код $code"; [ $code = 4 ]
+  broken:
+    strategy:
+      fail-fast: false
+      matrix:
+        code: [new]
+        case: ['daemon_killed_in_edits:2', 'serve_hung:2', 'tool_hung:2', 'daemon_hung_in_edits:1', 'blind:3', 'blind_once:0', 'slow_index:2', 'previous_once:1', 'slow_answers:2', 'deep_once:1', 'previous_blind:3', 'previous_effects:3', 'bad_sum:3']
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - shell: bash
+        run: |
+          set +e
+          full='${{ matrix.case }}'; name=${full%%:*}; want=${full#*:}; dir=.
+          python3 $dir/tests/release_scan/scan.py --release 1.28.0 --baseline no --out first > first.txt 2>&1 || cat first.txt
+          timeout 900 python3 try/broken2.py $name $dir > log.txt 2>&1; code=$?
+          echo "=== $name ${{ matrix.code }}: код $code, ждали $want (124 - не дождались)"
+          grep -vE '^ +(ошибка|мелочь|улучшение)!? ' log.txt | cut -c1-300 | head -40; tail -2 log.txt
+          [ "$want" = '?' ] || [ "$code" = "$want" ]
