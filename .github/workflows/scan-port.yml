@@ -1,0 +1,36 @@
+name: Scan port
+on:
+  push:
+    branches: ['ci/scan-port']
+permissions:
+  contents: read
+jobs:
+  port:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
+      - shell: bash
+        env: { PYTHONUTF8: '1' }
+        run: |
+          PY=$(command -v python3 || command -v python); set +e
+          echo "=== новый код"; $PY try/port.py 1.27.0
+          git fetch -q origin feat/release-scan; git show 0c0f63561fbd3bff51fa610aae29cd4bd13e75ec:tests/release_scan/cimap/server.py > tests/release_scan/cimap/server.py
+          echo "=== прежний код"; timeout 100 $PY try/port.py 1.27.0 2>&1 | tail -25; exit 0
+  starts:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        n: [1, 2, 3]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - shell: bash
+        env: { PYTHONUTF8: '1' }
+        run: |
+          PY=$(command -v python3 || command -v python); $PY try/starts.py cimap 1.27.0 300
