@@ -5,20 +5,6 @@ on:
 permissions:
   contents: read
 jobs:
-  hook:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@1.94.1
-      - run: cargo build --release -p code-index-guard
-      - shell: bash
-        env:
-          MSYS_NO_PATHCONV: "1"
-        run: |
-          cd target/release
-          printf '[[local]]\npath = "C:/repo"\nalias = "r"\n' > code-index-guard.toml
-          check() { printf '%s: ' "$1"; python -c 'import json,sys; print(json.dumps({"tool_name":"Bash","cwd":"C:/repo","tool_input":{"command":sys.argv[1]}}))' "$1" | ./code-index-guard.exe | grep -q deny && echo deny || echo pass; }
-          for c in 'grep -rn /api src' 'grep -rn api src' 'grep -e foo "/etc/hosts"' 'grep --regexp=foo "/etc/hosts"' 'rg --files "/srv/other"' 'find -L "/srv/other"' 'grep foo "/etc/hosts"' 'find "/srv/other"'; do check "$c"; done
   toml:
     runs-on: ubuntu-latest
     steps:
@@ -26,17 +12,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.94.1
       - run: cargo build -p code-index
       - run: |
-          export CODE_INDEX_HOME=$PWD/home; mkdir -p home p small
+          export CODE_INDEX_HOME=$PWD/home; mkdir -p home p q small
           echo 'def f(): pass' > p/a.py
+          echo 'def g(): pass' > q/b.py
           for size in 4k 1m; do
             sudo mount -t tmpfs -o size=$size,nr_inodes=2,uid=$(id -u) tmpfs small
             python3 - <<PY
-          head = "[daemon]\nhttp_port = 0\n[[paths]]\npath = '$PWD/p'\nalias = 'r'\n"
+          head = "[daemon]\nhttp_port = 0\n[[paths]]\npath = '$PWD/p'\nalias = 'first'\n[[paths]]\npath = '$PWD/q'\nlanguage = 'python'\nalias = 'second-project'\n"
           open("small/daemon.toml", "w").write("# " + "x" * (4096 - len(head) - 3) + "\n" + head)
           PY
             ln -sf $PWD/small/daemon.toml home/daemon.toml
             echo "== $size до: $(wc -c < small/daemon.toml) байт, [[paths]]: $(grep -c 'paths' small/daemon.toml)"; df small; df -i small; touch small/x || true
             timeout 25 target/debug/code-index daemon run > out-$size.log 2>&1 || true
-            echo "== $size после: $(wc -c < small/daemon.toml) байт, [[paths]]: $(grep -c 'paths' small/daemon.toml)"; tail -c 200 small/daemon.toml
-            grep -i "toml\|язык\|language" out-$size.log | head; sudo umount small; rm -rf p/.code-index
+            echo "== $size после: $(wc -c < small/daemon.toml) байт, [[paths]]: $(grep -c 'paths' small/daemon.toml)"; tail -c 260 small/daemon.toml; echo; echo '-- повторный запуск'; timeout 10 target/debug/code-index daemon run 2>&1 | head -5 || true
+            grep -i "toml\|язык\|language" out-$size.log | head; sudo umount small; rm -rf p/.code-index q/.code-index
           done
