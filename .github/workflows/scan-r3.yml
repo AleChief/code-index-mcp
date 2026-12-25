@@ -10,9 +10,9 @@ jobs:
       fail-fast: false
       matrix:
         kind: [plain, aborted]
-        n: [1, 2]
+        n: [1, 2, 3]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-      - run: python3 try/base.py ${{ matrix.kind }}
+      - run: python3 try/once.py ${{ matrix.kind }}
