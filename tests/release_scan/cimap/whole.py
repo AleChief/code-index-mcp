@@ -197,7 +197,7 @@ def expected(ws: Path) -> list[tuple[str, str, dict[str, Any], Callable[[], Any]
     repo = ws / "git"
 
     def commit(rev: str) -> dict[str, Any]:
-        h, d, s = git(repo, "log", "-1", "--format=%H%n%cd%n%s", "--date=format:%Y-%m-%dT%H:%M:%SZ", rev).splitlines()
+        h, d, s = git(repo, "log", "-1", "--format=%H%n%cI%n%s", rev).splitlines()
         return {"hash": h, "date": d, "subject": s}
 
     def history() -> dict[str, Any]:
