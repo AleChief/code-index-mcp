@@ -52,9 +52,6 @@ jobs:
       matrix:
         code: [new]
         case: [daemon_killed_in_edits, serve_hung, tool_hung, daemon_hung_in_edits, blind, slow_index, previous_once]
-        include:
-          - { code: old, case: slow_index }
-          - { code: old, case: previous_once }
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

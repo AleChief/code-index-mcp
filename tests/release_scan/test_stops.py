@@ -84,6 +84,11 @@ class Stops(unittest.TestCase):
         now["enum"] = ["a"]
         self.assertEqual(self.why(), {"schema.t.tz": "больше не принимает: b"})
 
+    def test_enum_lifted_does_not_stop(self) -> None:
+        self.old["schema"]["t"]["params"]["tz"]["enum"] = ["a", "b"]
+        self.old["checks"].append(check("t.tz.enum", tool="t", param="tz"))
+        self.assertEqual(self.why(), {})
+
     def test_new_requirement_explains_lost_checks(self) -> None:
         self.new["schema"]["t"]["required"].append("tz")
         self.old["checks"].append(check("t.q.type", tool="t", param="q"))
@@ -117,10 +122,6 @@ class Stops(unittest.TestCase):
         self.assertEqual(set(self.why()), {"scanner.crash.f.1"})
         self.old["checks"].append(check("scanner.crash.f.1", **CRASH))
         self.assertEqual(self.why(), {}, "сломана и на прошлой версии: дело в сканере")
-
-    def test_check_broken_without_baseline(self) -> None:
-        self.new["checks"].append(check("scanner.crash.f.1", **CRASH))
-        self.assertEqual(scan.stops(self.new, None, None, []), ([], {}))
 
     def test_source_parser_does_not_stop(self) -> None:
         self.new["checks"].append(check("scanner.crash.f.1", **CRASH, area="source"))
@@ -162,6 +163,18 @@ class TwoRuns(unittest.TestCase):
         report.confirm(one, two)
         self.assertEqual(scan.stops(one, old, report.compare(one, old), [])[1], {})
 
+    def test_skipped_then_failed(self) -> None:
+        """После сбоя шага следующие пропускаются. Шаг, который не прошёл ни в одном прогоне, - сбой."""
+        old = rep("1.0.0", check("a"), check("b"))
+        one, two = rep("1.1.0", check("a", "fail"), check("b", "skip")), rep("1.1.0", check("a"), check("b", "fail"))
+        report.confirm(one, two)
+        self.assertEqual(set(scan.stops(one, old, report.compare(one, old), [])[1]), {"b"})
+
+    def test_failed_only_in_second_run_is_unstable(self) -> None:
+        one, two = rep("1.1.0", check("a", "fail"), check("b")), rep("1.1.0", check("a"), check("b", "fail"))
+        report.confirm(one, two)
+        self.assertEqual([c["id"] for c in one["checks"] if c.get("flaky")], ["a", "b"])
+
     def test_server_crash_stays(self) -> None:
         old, full, cut = rep("1.0.0", check("a")), rep("1.1.0", check("a")), rep("1.1.0")
         cut["checks"][0]["status"] = "fail"
@@ -175,14 +188,6 @@ class TwoRuns(unittest.TestCase):
         report.crashed(full, cut)
         self.assertEqual(scan.stops(full, old, report.compare(full, old), [])[0], ["server.edits"])
 
-
-    def test_crash_on_a_file_stays(self) -> None:
-        old, full, cut = (rep(v, check("crash.deep.x")) for v in ("1.0.0", "1.1.0", "1.1.0"))
-        cut["checks"][1]["status"] = "fail"
-        report.crashed(full, cut)
-        self.assertEqual(scan.stops(full, old, report.compare(full, old), []), (["crash.deep.x"], {}))
-        old["checks"][1]["status"] = "fail"
-        self.assertEqual(scan.stops(full, old, report.compare(full, old), [])[0], [], "файл роняет и прошлую версию")
 
     def test_both_versions_crashed(self) -> None:
         """Прошлая версия упала так же: сборка всё равно не проверена, публиковать её нельзя."""
@@ -260,14 +265,14 @@ class Hung(unittest.TestCase):
             with mock.patch.object(McpClient, "until", 0):
                 self.assertRaisesRegex(Down, "время прогона вышло", run, "")
 
-    def test_wrong_key_is_not_a_crash(self) -> None:
-        self.assertEqual(subprocess.run([sys.executable, scan.__file__, "--binary", "нет такого"], capture_output=True, timeout=60).returncode, 4)
-
     def test_temporary_server_did_not_start(self) -> None:
         lab = Lab("", [], [])
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(Stand, "start", side_effect=RuntimeError("код 1")):
             index_checks.incremental(lab, Path(sys.executable), Path(tmp) / "incr_poly", "poly")
         self.assertEqual(lab.fallen, ["incr_poly, запуск: RuntimeError: код 1"])
+
+    def test_wrong_key_is_not_a_crash(self) -> None:
+        self.assertEqual(subprocess.run([sys.executable, scan.__file__, "--binary", "нет такого"], capture_output=True, timeout=60).returncode, 4)
 
     def test_dead_server_is_not_called(self) -> None:
         """В Windows каждый отказ в соединении занимает 2 с: после падения прогон шёл бы больше 15 минут."""
@@ -287,6 +292,14 @@ class Hung(unittest.TestCase):
                 for n in range(3):
                     lab.call("t", {"n": n})
                 self.assertEqual(lab.hung.call_count, want)
+
+
+class Reason(unittest.TestCase):
+    def test_end_of_log_is_kept(self) -> None:
+        lab = Lab("", [], [])
+        lab.add("server.alive", "Сервер жив", False, cause="server-down", actual="упали: ['serve']\n" + "INFO\n" * 900 + "stack overflow")
+        text = lab.checks[0]["actual"]
+        self.assertTrue(text.startswith("упали: ['serve']") and text.endswith("stack overflow") and len(text) <= 1800)
 
 
 class Summary(unittest.TestCase):

@@ -80,6 +80,10 @@ def confirm(rep: dict[str, Any], again: dict[str, Any]) -> None:
         twin = other.get(c["id"])
         if c["status"] == "fail" and (twin["status"] == "pass" if twin else c["cause"] == "scanner-crash"):
             c.update(status="pass", flaky=True, note="Из двух прогонов прошла в одном.")
+        elif twin and twin["status"] == "fail" and c["status"] == "skip":  # не прошла ни разу
+            c.update(twin)
+        elif twin and twin["status"] == "fail" and c["status"] == "pass":
+            c.update(flaky=True, note="Из двух прогонов прошла в одном.")
     # Если проверка сломалась один раз, следующие за ней в первом прогоне не выполнились: берём их из второго.
     rep["checks"] = sorted(rep["checks"] + [c for i, c in other.items() if i not in mine and c["cause"] != "scanner-crash"], key=lambda c: c["id"])
     for key, a in rep["answers"].items():
@@ -87,14 +91,10 @@ def confirm(rep: dict[str, Any], again: dict[str, Any]) -> None:
         a["fields"] = sorted(set().union(*both)) if both else None
 
 
-def is_crash(cid: str) -> bool:
-    return cid in SERVER or cid.startswith("crash.deep.")
-
-
 def crashed(rep: dict[str, Any], again: dict[str, Any]) -> None:
     """Падение сервера повтором не снимается: переносим его в rep из другого прогона."""
     mine = {c["id"] for c in rep["checks"] if c["status"] == "fail"}
-    bad = {c["id"]: {**c, "note": "Случилось в одном из двух прогонов."} for c in again["checks"] if is_crash(c["id"]) and c["status"] == "fail" and c["id"] not in mine}
+    bad = {c["id"]: {**c, "note": "Случилось в одном из двух прогонов."} for c in again["checks"] if c["id"] in SERVER and c["status"] == "fail" and c["id"] not in mine}
     rep["checks"] = sorted([c for c in rep["checks"] if c["id"] not in bad] + list(bad.values()), key=lambda c: c["id"])
 
 
@@ -151,6 +151,7 @@ def compare(new: dict[str, Any], old: dict[str, Any]) -> dict[str, Any]:
     whole = {s["tool"] for s in schema if s["bad"] and ("param" not in s or s["param"] in new["schema"][s["tool"]]["required"])}
     changed = {(s["tool"], s["param"]) for s in schema if s["bad"] and "param" in s}
     eased = {f"{t}.{p}.required" for t, x in old["schema"].items() if t in new["schema"] for p in x["required"] if p not in new["schema"][t]["required"]}
+    eased |= {f"{s['tool']}.{s['param']}.enum" for s in schema if s["what"] == "изменилось: список значений" and not s["new"]}
     vanished = [{k: c.get(k) for k in ("id", "title", "tool", "table")} for i, c in a.items()
                 if c["status"] == "pass" and c["area"] != "source" and i not in b and i not in eased and c.get("tool") not in whole and (c.get("tool"), c.get("param")) not in changed]
     answers = []

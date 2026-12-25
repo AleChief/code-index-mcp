@@ -436,7 +436,7 @@ def scan(root: Path, live_tools: dict[str, list[str]] | None = None, prj: Projec
     test_text = "\n".join(s.text[a:b] for s in prj.sources for a, b in (s.tests or [])) + "\n".join(
         s.text for s in prj.sources if s.is_test_file)
     ext_tests = "\n".join(p.read_text(encoding="utf-8", errors="replace") for d in ("tests", "scripts") for p in
-                          (root / d).rglob("*") if p.is_file() and p.suffix in {".py", ".rs", ".sh", ".ps1"} and "release_scan" not in p.parts) if root.exists() else ""
+                          (root / d).rglob("*") if p.is_file() and p.suffix in {".py", ".rs", ".sh", ".ps1"} and "release_scan" not in p.relative_to(root).parts) if root.exists() else ""
     docs = {}
     for p in [*root.glob("*.md"), *(root / "docs").rglob("*.md")]:
         docs[p.relative_to(root).as_posix()] = p.read_text(encoding="utf-8", errors="replace")

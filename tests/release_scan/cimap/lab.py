@@ -173,6 +173,8 @@ class Lab:
         elif call:
             rec["call"] = call
         if ok is not True:
+            if cause == "server-down" and len(actual) > 1800:  # причина падения - в последних строках журнала
+                actual = actual[:200] + "\n…\n" + actual[-1590:]
             rec["expected"], rec["actual"] = expected, actual[:1800]
             for k in self.known:
                 if any(fnmatch.fnmatchcase(cid, p) for p in k["checks"]) and re.search(k.get("actual", ""), actual):
