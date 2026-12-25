@@ -1,0 +1,19 @@
+name: Scan all fixes
+on:
+  push:
+    branches: ['ci/scan-all']
+permissions:
+  contents: read
+jobs:
+  # все открытые исправления вместе против 1.27.0: останавливать выпуск они не должны
+  all:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install 1.94.1 --profile minimal && rustup default 1.94.1
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release -p bsl-indexer --features enrichment
+      - run: python3 tests/release_scan/scan.py --binary target/release/bsl-indexer --source . --baseline 1.27.0 --out scan
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: all-fixes, path: scan }
