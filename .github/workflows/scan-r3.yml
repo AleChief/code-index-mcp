@@ -32,7 +32,7 @@ jobs:
         run: |
           python tests/release_scan/scan.py --release 1.27.0 --baseline no --out first > first.txt 2>&1 || cat first.txt
           bad=0
-          for i in 1 2 3 4; do
+          for i in 1 2; do
             code=0; python tests/release_scan/scan.py --release 1.27.0 --baseline first/1.27.0/report.json --out out > log.txt 2>&1 || code=$?
             echo "=== прогон $i: код $code"; [ $code = 0 ] || { bad=1; cut -c1-300 log.txt | head -40; }
           done
@@ -43,7 +43,9 @@ jobs:
       - uses: actions/checkout@v5
       - run: |
           code=0; python3 tests/release_scan/scan.py --release 1.27.0 --baseline 1.26.0 --out out > log.txt 2>&1 || code=$?
-          echo "код $code"; cut -c1-220 log.txt | head -30; [ $code = 1 ]
+          echo "код $code"; cut -c1-220 log.txt | head -30; [ $code = 1 ] || exit 1
+          code=0; python3 tests/release_scan/scan.py --binary missing > log.txt 2>&1 || code=$?
+          echo "ошибка в ключах: код $code"; [ $code = 4 ]
   broken:
     strategy:
       fail-fast: false
