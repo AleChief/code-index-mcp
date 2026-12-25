@@ -87,10 +87,14 @@ def confirm(rep: dict[str, Any], again: dict[str, Any]) -> None:
         a["fields"] = sorted(set().union(*both)) if both else None
 
 
+def is_crash(cid: str) -> bool:
+    return cid in SERVER or cid.startswith("crash.deep.")
+
+
 def crashed(rep: dict[str, Any], again: dict[str, Any]) -> None:
     """Падение сервера повтором не снимается: переносим его в rep из другого прогона."""
     mine = {c["id"] for c in rep["checks"] if c["status"] == "fail"}
-    bad = {c["id"]: {**c, "note": "Случилось в одном из двух прогонов."} for c in again["checks"] if c["id"] in SERVER and c["status"] == "fail" and c["id"] not in mine}
+    bad = {c["id"]: {**c, "note": "Случилось в одном из двух прогонов."} for c in again["checks"] if is_crash(c["id"]) and c["status"] == "fail" and c["id"] not in mine}
     rep["checks"] = sorted([c for c in rep["checks"] if c["id"] not in bad] + list(bad.values()), key=lambda c: c["id"])
 
 

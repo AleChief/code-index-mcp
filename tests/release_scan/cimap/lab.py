@@ -118,6 +118,7 @@ class Lab:
         self.lock = threading.RLock()
         self.late = 0          # сколько вызовов подряд остались без ответа
         self.hung: Callable[[], None] = lambda: None  # остановить зависший сервер
+        self.dead: Callable[[], list[str]] = lambda: []  # упавшие процессы стенда
         self.fallen: list[str] = []  # упавшие и зависшие временные серверы и команды
 
     def has(self, tool: str, param: str | None = None) -> bool:
@@ -142,6 +143,8 @@ class Lab:
                 return self.calls[key]
         client = McpClient(self.url)
         try:
+            if self.dead():  # в Windows отказ в соединении занимает 2 с, а вызовов больше тысячи
+                raise ConnectionRefusedError("сервер или демон уже не работает")
             client.connect()
             raw = client.call(tool, args)
         except Exception as exc:  # noqa: BLE001 — падение сервера тоже результат проверки

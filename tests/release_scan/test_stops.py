@@ -118,6 +118,10 @@ class Stops(unittest.TestCase):
         self.old["checks"].append(check("scanner.crash.f.1", **CRASH))
         self.assertEqual(self.why(), {}, "сломана и на прошлой версии: дело в сканере")
 
+    def test_check_broken_without_baseline(self) -> None:
+        self.new["checks"].append(check("scanner.crash.f.1", **CRASH))
+        self.assertEqual(scan.stops(self.new, None, None, []), ([], {}))
+
     def test_source_parser_does_not_stop(self) -> None:
         self.new["checks"].append(check("scanner.crash.f.1", **CRASH, area="source"))
         self.assertEqual(self.why(), {})
@@ -171,6 +175,14 @@ class TwoRuns(unittest.TestCase):
         report.crashed(full, cut)
         self.assertEqual(scan.stops(full, old, report.compare(full, old), [])[0], ["server.edits"])
 
+
+    def test_crash_on_a_file_stays(self) -> None:
+        old, full, cut = (rep(v, check("crash.deep.x")) for v in ("1.0.0", "1.1.0", "1.1.0"))
+        cut["checks"][1]["status"] = "fail"
+        report.crashed(full, cut)
+        self.assertEqual(scan.stops(full, old, report.compare(full, old), []), (["crash.deep.x"], {}))
+        old["checks"][1]["status"] = "fail"
+        self.assertEqual(scan.stops(full, old, report.compare(full, old), [])[0], [], "файл роняет и прошлую версию")
 
     def test_both_versions_crashed(self) -> None:
         """Прошлая версия упала так же: сборка всё равно не проверена, публиковать её нельзя."""
@@ -248,11 +260,22 @@ class Hung(unittest.TestCase):
             with mock.patch.object(McpClient, "until", 0):
                 self.assertRaisesRegex(Down, "время прогона вышло", run, "")
 
+    def test_wrong_key_is_not_a_crash(self) -> None:
+        self.assertEqual(subprocess.run([sys.executable, scan.__file__, "--binary", "нет такого"], capture_output=True, timeout=60).returncode, 4)
+
     def test_temporary_server_did_not_start(self) -> None:
         lab = Lab("", [], [])
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(Stand, "start", side_effect=RuntimeError("код 1")):
             index_checks.incremental(lab, Path(sys.executable), Path(tmp) / "incr_poly", "poly")
         self.assertEqual(lab.fallen, ["incr_poly, запуск: RuntimeError: код 1"])
+
+    def test_dead_server_is_not_called(self) -> None:
+        """В Windows каждый отказ в соединении занимает 2 с: после падения прогон шёл бы больше 15 минут."""
+        lab = Lab("", [], [])
+        lab.dead = lambda: ["serve"]
+        with mock.patch.object(McpClient, "connect") as connect:
+            self.assertEqual(lab.call("t", {}).kind, "transport")
+        connect.assert_not_called()
 
     def test_two_timeouts_in_a_row(self) -> None:
         good = {"ok": True, "kind": "json", "data": {}, "text": "{}"}

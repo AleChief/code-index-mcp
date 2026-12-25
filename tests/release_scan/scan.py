@@ -67,7 +67,7 @@ def scan(binary: Path, source: Path | None, version: str, keep: bool) -> dict:
                 with stand:
                     stands.settle(stand)
                     lab.url = f"http://127.0.0.1:{stand.port}/mcp"
-                    lab.hung = stand.kill
+                    lab.hung, lab.dead = stand.kill, stand.alive
                     lab.schema = {t["name"]: t for t in stand.client.list_tools()}
                     if not lab.schema:
                         raise RuntimeError("в ответе tools/list нет ни одного инструмента")
@@ -128,9 +128,10 @@ def stops(rep: dict, base: dict | None, diff: dict | None, accept: list[dict]) -
     was = {c["id"]: c["status"] for c in base["checks"]} if base else {}
     by = {c["id"]: c for c in rep["checks"]}
     down = [i for i in report.SERVER if by.get(i, {}).get("status") == "fail"]  # и если прошлая версия упала так же: проверить сборку не вышло
-    found = [(c["id"], f"проверка сломалась на ответе, {c['actual']}") for c in rep["checks"]
+    down += [i for i, c in by.items() if i not in down and report.is_crash(i) and c["status"] == "fail" and was.get(i) == "pass"]
+    found = [(c["id"], f"проверка сломалась на ответе, {c['actual']}") for c in rep["checks"] if base  # не с чем сравнить: сломаться она могла и раньше
              if c["cause"] == "scanner-crash" and c["status"] == "fail" and c["area"] != "source" and c["id"] not in was]
-    if diff:
+    if diff and "server.start" not in down:  # не запустился: остальное только следствие
         found += [(i, "работало и перестало") for i in diff["regressed"] if by[i]["area"] != "source" and i not in down]
         found += [(s["id"], s["what"]) for s in diff["schema"] if s["bad"]]
         found += [(f["id"], "поля больше нет в ответах") for f in diff["fields"]]
@@ -228,9 +229,10 @@ if __name__ == "__main__":
     try:
         code = main()
     except SystemExit as exc:
-        if not isinstance(exc.code, str):
+        if isinstance(exc.code, str):
+            print(exc.code, file=sys.stderr)
+        elif exc.code != 2:  # с кодом 2 argparse выходит при ошибке в ключах, а здесь 2 - упавший сервер
             raise
-        print(exc.code, file=sys.stderr)
         code = 4
     except release.Unavailable as exc:  # не скачалась сама проверяемая версия
         print(exc, file=sys.stderr)
