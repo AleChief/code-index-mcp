@@ -51,13 +51,17 @@ def guard(lab: Lab, job, area: str = "tool") -> None:
 
 # ─────────────────────────── действие параметров ───────────────────────────
 
+def given(lab: Lab, e) -> Any:
+    return e.value(lab) if callable(e.value) else e.value
+
+
 def effect(lab: Lab, e) -> None:
     cid = f"{e.tool}.{e.param}.effect" + (f".{e.tag}" if e.tag else "")
     if not lab.has(e.tool, e.param):
         lab.add(cid, f"Параметр {e.param} есть в схеме", False, tool=e.tool, param=e.param, area="param", sev="crit",
                 cause="param-gone", expected=f"параметр {e.param} описан в tools/list", actual="параметра в схеме нет")
         return
-    args = {**e.rest, e.param: e.value}
+    args = {**e.rest, e.param: given(lab, e)}
     a = lab.call(e.tool, args, keep=True)
     required = e.param in lab.required(e.tool) or e.param in ("repos", "pattern", "regex", "query", "module", "file_id")
     b = None if required and set(lab.required(e.tool)) - set(e.rest) else lab.call(e.tool, e.rest, keep=True)
@@ -147,7 +151,7 @@ def probe_param(lab: Lab, tool: str, name: str, spec: dict, base: dict, b: Answe
     kind = ptype(spec)
     rest = dict(e.rest) if e else dict(base)
     rest.pop(name, None)
-    good = e.value if e else None
+    good = given(lab, e) if e else None
     if e and (set(lab.required(tool)) - set(rest) - {name}):
         return
     optional = name not in lab.required(tool)

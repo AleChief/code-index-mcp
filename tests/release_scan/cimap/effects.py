@@ -2,6 +2,7 @@
 
 Строка таблицы: P(инструмент, параметр, значение, остальные аргументы, проверка, «что ожидаем»).
 Проверка получает ответ a и ответ без параметра b. Для обязательных параметров b = None.
+Значение, известное только на готовом индексе, вычисляет функция от lab.
 Если в новой версии появится параметр, которого здесь нет, на карте он будет помечен «нет проверки».
 """
 
@@ -27,6 +28,11 @@ class P(NamedTuple):
     expect: str
     sev: str = "major"
     tag: str = ""
+
+
+def numbered(lab: Any) -> int:
+    """Номер PY в индексе. Он свой при каждой сборке, а в ответах не назван, поэтому файл узнаётся по импортам."""
+    return next((i for i in range(1, 100) if lab.call("get_imports", {"repo": "poly", "file_id": i}).names("module") == ["json", "os"]), 0)
 
 
 def dig(o: Any, *path: Any) -> Any:
@@ -132,7 +138,7 @@ EFFECTS: list[P] = [
     P("get_imports", "module", "json", poly, lambda a, b: len(a.rows) == 2, "два импорта json: python и ruby", "crit"),
     P("get_imports", "language", "ruby", {**poly, "module": "json"}, lambda a, b: a.names("kind") == ["require"], "только require из ruby"),
     P("get_imports", "limit", 1, {**poly, "module": "json"}, lambda a, b: len(a.rows) == 1 and cut(a), "1 импорт из 2 и truncated=true"),
-    P("get_imports", "file_id", 1, poly, lambda a, b: a.error is None and isinstance(a.body, list), "список импортов файла без ошибки", "minor"),
+    P("get_imports", "file_id", numbered, poly, lambda a, b: a.names("module") == ["json", "os"], f"импорты файла {PY}: json и os"),
     P("get_line_context", "path", M, {**cfg, "line": 13}, lambda a, b: dig(a.body, "procedure", "name") == "ОбработатьЗаказ", "строка 13 — внутри ОбработатьЗаказ", "crit"),
     P("get_line_context", "line", 4, {**cfg, "path": M}, lambda a, b: dig(a.body, "procedure", "name") == "РассчитатьСумму", "строка 4 — внутри РассчитатьСумму", "crit"),
     P("get_node_structure", "name", "ОбойтиСтроки", tricky, lambda a, b: [x["kind"] for x in a.rows].count("loop") == 2 and len(a.rows) >= 4, "2 цикла, попытка и ветки", "crit"),

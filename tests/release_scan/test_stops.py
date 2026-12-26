@@ -25,7 +25,7 @@ from unittest import mock
 
 import scan
 from cimap import checks, fixtures, hard, index_checks, release, report, static_scan, truth, whole
-from cimap.effects import BASE
+from cimap.effects import BASE, EFFECTS
 from cimap.lab import Answer, Lab, fields
 from cimap.server import Down, McpClient, Stand, free_port, run_cli
 
@@ -563,6 +563,33 @@ class Whole(unittest.TestCase):
         self.assertEqual(truth.gaps([second, first], self.ROWS), [])
         for bad in ([first], [first, second, second], [first, {**second, "line": 8}], [first, {"line": 7}], [first, second, "Склад"], {}, None, "не то"):
             self.assertTrue(truth.gaps(bad, self.ROWS), bad)
+
+    def test_hint_of_an_empty_answer_is_not_a_loss(self) -> None:
+        """Ответ был пустым с подсказкой, а стал с данными - исправление. Подсказка пропала у прежних данных или вместе с ними - потеря."""
+        empty, full = {"result": [], "hint": "0 импортов"}, {"result": [{"line": 1}]}
+        for was, now, lost in ((empty, full, []), ({**full, "hint": "показаны не все"}, full, ["hint"]), (empty, {"result": []}, ["hint"]), ({**full, "hint": "а"}, {"result": []}, ["hint", "result[].line"]),
+                               ({"result": [{"line": 1}], "hint": "а"}, {"result": [{"name": "а", "path": "б"}]}, ["hint", "result[].line"])):
+            with self.subTest(was=was, now=now):
+                old, new = ({"answers": {"t {}": {"tool": "t", "fields": sorted(fields(x))}}} for x in (was, now))
+                self.assertEqual([f["field"] for f in report.lost_fields(old, new)], lost)
+
+    def test_file_number_is_found(self) -> None:
+        """Номер файла в индексе случаен: проверка file_id сама находит нужный файл. Нет такого или номер не действует - сбой."""
+        e = next(x for x in EFFECTS if (x.tool, x.param) == ("get_imports", "file_id"))
+        for name, files, status, last in (("первый", {1: ["json", "os"]}, "pass", 1), ("дальше", {1: [], 2: ["fs"], 7: ["json", "os"]}, "pass", 7),
+                                          ("нет такого", {1: ["json"]}, "fail", 0), ("номер не действует", dict.fromkeys(range(100), ["json"]), "fail", 0)):
+            with self.subTest(name):
+                lab, asked = Lab("", [{"name": "get_imports", "inputSchema": {"properties": {"file_id": {}, "module": {}}}}], []), []
+
+                def call(tool: str, args: dict, keep: bool = False) -> Answer:
+                    asked.append(args.get("file_id"))  # noqa: B023
+                    rows = [{"module": m} for m in files.get(args.get("file_id"), [])]  # noqa: B023
+                    return Answer(tool, args, {"kind": "json", "data": {"result": rows}, "text": json.dumps(rows)})
+
+                lab.call = call  # type: ignore[method-assign]
+                checks.effect(lab, e)
+                self.assertEqual([c["status"] for c in lab.checks], [status])
+                self.assertIn(last, asked)
 
     def test_order_matters_in_a_path(self) -> None:
         self.assertEqual(truth.gaps(self.ROWS, tuple(self.ROWS)), [])

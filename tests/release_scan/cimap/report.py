@@ -139,6 +139,8 @@ def lost_fields(old: dict[str, Any], new: dict[str, Any]) -> list[dict[str, str]
         x, y = old["answers"][key].get("fields"), new["answers"][key].get("fields")
         if x is not None and y is not None:  # None - ответа не было или он с ошибкой, [] - ответ без полей
             was, now = have.setdefault(new["answers"][key]["tool"], (set(), set()))
+            if set(x) - {"hint"} < set(y):  # подсказка стояла у пустого ответа, а теперь в нём есть данные
+                x = [f for f in x if f != "hint"]
             was.update(x)
             now.update(y)
     out = []
