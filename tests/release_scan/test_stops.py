@@ -24,7 +24,7 @@ from pathlib import Path
 from unittest import mock
 
 import scan
-from cimap import fixtures, index_checks, release, report, truth, whole
+from cimap import checks, fixtures, hard, index_checks, release, report, static_scan, truth, whole
 from cimap.effects import BASE
 from cimap.lab import Answer, Lab, fields
 from cimap.server import Down, McpClient, Stand, free_port, run_cli
@@ -41,12 +41,12 @@ def rep(version: str, *checks: dict) -> dict:
             "checks": [check("server.alive"), *checks], "schema": schema, "answers": {"t {}": answer}, "index": {}}
 
 
-def gate(old: dict, *runs: dict) -> tuple[int, dict, str]:
+def gate(old: dict, *runs: dict, keys: tuple[str, ...] = ()) -> tuple[int, dict, str]:
     """Весь путь до кода возврата, только вместо прогонов сервера готовые отчёты: (код, отчёт, сводка)."""
     with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.TextIOWrapper(io.BytesIO(), encoding="utf-8")) as out:
         base = Path(tmp) / "old.json"
         base.write_text(json.dumps(old), encoding="utf-8")
-        with mock.patch.object(sys, "argv", ["scan.py", "--binary", sys.executable, "--baseline", str(base), "--out", tmp]), \
+        with mock.patch.object(sys, "argv", ["scan.py", "--binary", sys.executable, "--baseline", str(base), "--out", tmp, *keys]), \
                 mock.patch.object(release, "binary_version", return_value="1.1.0"), mock.patch.object(scan, "scan", side_effect=copy.deepcopy(runs)) as scans:
             code = scan.main()
         if scans.call_count != len(runs):
@@ -72,6 +72,27 @@ class Stops(unittest.TestCase):
 
     def test_same(self) -> None:
         self.assertEqual(self.why(), {})
+
+    def test_known_issues_are_read(self) -> None:
+        """Сбой сверяется со всеми записями known_issues.json: запись без нужного поля уронила бы прогон."""
+        lab = Lab("", [], scan.known())
+        lab.add("нет такой проверки", "Проверка", False)
+        self.assertNotIn("known", lab.checks[0])
+
+    def test_map_can_be_switched_off(self) -> None:
+        """Без карты код возврата, отчёт и сводка те же, а карта прошлого прогона не остаётся."""
+        self.new["checks"][1] = check("a", "fail", expected="")
+        lines = lambda text: [x for x in text.splitlines() if x and not x.startswith(("Карта:", "Черновики"))]  # noqa: E731
+        with mock.patch.object(report, "html") as page:
+            usual = gate(self.old, self.new, self.new)
+            self.assertEqual((page.call_count, usual[2].count("Карта:")), (1, 1))
+            short = gate(self.old, self.new, self.new, keys=("--no-map",))
+            self.assertEqual((page.call_count, short[2].count("Карта:")), (1, 0))
+        self.assertEqual((usual[0], usual[1], lines(usual[2])), (short[0], short[1], lines(short[2])))
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "map.html").write_text("прошлая", encoding="utf-8")
+            scan.save(self.new, None, Path(tmp), False)
+            self.assertFalse(Path(tmp, "map.html").exists())
 
     def test_regressed(self) -> None:
         self.new["checks"][1]["status"] = "fail"
@@ -587,6 +608,78 @@ class Whole(unittest.TestCase):
                 self.assertEqual(len(whole.miscounted({"result": [o]})), 1)
 
 
+def reply(data: object, ok: bool = True) -> dict:
+    return {"ok": ok, "kind": "json" if ok else "tool_error", "data": data, "text": data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)}
+
+
+class Around(unittest.TestCase):
+    """То, что вокруг содержания ответа: внутренности программы, буквы, описания, перезапуск, оборванный индекс."""
+
+    def failed(self, lab: Lab) -> set:
+        return {c["id"] for c in lab.checks if c["status"] == "fail"}
+
+    def lint(self, raw: dict, **args: str) -> set:
+        lab = Lab("", [{"name": "t", "inputSchema": {}}], [])
+        lab.calls = {"t": Answer("t", args, raw)}
+        checks.lint(lab, Path("."))
+        return self.failed(lab)
+
+    def test_program_internals(self) -> None:
+        for text in ("thread 'main' panicked at src/tools.rs:214:9", 'task 12 panicked with message "index out of bounds"', "called `Option::unwrap()` on a `None` value", "ошибка в crates/core/src/mcp/tools.rs:41:7"):
+            self.assertEqual((self.lint(reply({"error": text}, False)), self.lint(reply({"hint": text}))), ({"t.form.leak"},) * 2, text)
+        for text in ("Файл src/rs/sample.rs:12 не найден в индексе", "glob '[': unclosed character class", "no such column: stack"):
+            self.assertEqual(self.lint(reply({"error": text}, False)), set(), text)
+
+    def test_broken_letters(self) -> None:
+        for text in ("Прив\ufffdт", *("Привет, мир".encode().decode(e) for e in ("cp1251", "latin-1", "cp866"))):
+            self.assertEqual((self.lint(reply({"error": text}, False)), self.lint(reply({"name": text}))), ({"t.form.text"},) * 2, text)
+        self.assertEqual(self.lint(reply({"content": "\ufffd"}), path=hard.CP1251_PATH), set(), "этот файл не в UTF-8 нарочно")
+        self.assertEqual(self.lint(reply({"name": "РЁВ СЁМГИ «Ёлка» № 5 – été ├── ╤ Ñandú"})), set())
+
+    def test_description_names_a_missing_tool(self) -> None:
+        for text, want in (("Подробности - get_zz_missing, тела - `grep_text`", {"get_a.doc.tools"}), ("Тела - get_a/grep_text, предел - read_limit, признак - list_cut, search_*", set())):
+            lab = Lab("", [{"name": "get_a", "description": text, "inputSchema": {"properties": {"read_limit": {"description": text}}}}, {"name": "grep_text", "inputSchema": {}}], [])
+            lab.calls = {"get_a": Answer("get_a", {}, reply({"list_cut": True}))}
+            checks.coverage(lab)
+            self.assertEqual(self.failed(lab), want)
+
+    def test_restart(self) -> None:
+        good, dead = {"result": [{"line": 3, "indexed_at": "1"}]}, RuntimeError("код 1")
+        for was, now, start, alive, want in ((good, {"result": [{"line": 3, "indexed_at": "2"}]}, None, [], ("pass", 0)), (good, {"result": [{"line": 4}]}, None, [], ("fail", 0)), (good, None, None, [], ("fail", 0)),
+                                             (None, None, None, [], ("skip", 0)), (good, good, dead, [], (None, 1)), (good, None, None, ["serve"], ("fail", 1))):
+            lab, stand = Lab("", [], []), mock.Mock()
+            lab.schema = {"health": {"name": "health"}}
+            stand.start.side_effect, stand.alive.side_effect = start, [[], alive]
+            answer = lambda self, tool, args: Answer(tool, args, reply(x) if (x := was if self is lab else now) else reply("отказ", False))  # noqa: E731, B023
+            with self.subTest(was=was, now=now, start=start), mock.patch.object(Lab, "call", answer), mock.patch("cimap.stands.settle"):
+                checks.restart(lab, stand)
+                self.assertEqual((next((c["status"] for c in lab.checks if c["id"] == "health.restart"), None), len(lab.fallen)), want)
+                stand.stop.assert_called_once()
+
+    def test_damaged_index(self) -> None:
+        good, other, no = {"result": [1]}, {"result": [2]}, None
+        for start, alive, poly, cfg, want in ((RuntimeError("malformed"), ["serve"], no, no, "fail"), (None, [], good, good, "pass"), (None, [], no, good, "pass"), (RuntimeError("не готовы"), [], no, good, "pass"),
+                                              (None, [], other, good, "fail"), (None, [], good, no, "fail"), (None, [], no, no, "fail"), (None, [], "обрыв", good, "fail")):
+            with self.subTest(start=start, poly=poly, cfg=cfg), tempfile.TemporaryDirectory() as tmp, mock.patch.object(index_checks, "Stand") as stand, mock.patch.object(index_checks, "settle"):
+                db, st, lab = Path(tmp, "poly/.code-index/index.db"), stand.return_value, Lab("", [], [])
+
+                def up(*_: float) -> None:
+                    if not db.exists():
+                        db.parent.mkdir()
+                        db.write_bytes(b"x" * 90)
+                    elif start:
+                        raise start
+
+                def call(tool: str, args: dict) -> dict:
+                    x = good if db.stat().st_size == 90 else poly if args["repo"] == "poly" else cfg
+                    return {**reply("", False), "kind": "transport"} if x == "обрыв" else reply(x) if x else reply("отказ", False)
+                st.start.side_effect, st.alive.return_value, st.client.call.side_effect = up, alive, call
+                index_checks.damaged(lab, Path("x"), Path(tmp))
+                self.assertEqual([(c["id"], c["status"]) for c in lab.checks], [("crash.index", want)])
+                self.assertEqual("malformed" in lab.checks[0].get("actual", ""), alive == ["serve"], "причина - из журнала, а не отказ в соединении")
+                self.assertEqual(db.stat().st_size, 30)
+
+
 class Helpers(unittest.TestCase):
     def test_fields(self) -> None:
         self.assertEqual(fields({"files": {"src/a.py": ["1: x"]}, "rows": [{"a": 1}, {"b": {"c": None}}]}),
@@ -649,6 +742,20 @@ class Helpers(unittest.TestCase):
                 with self.subTest(binary=binary, publish=publish, number=number), mock.patch.object(scan, "by_version", side_effect=lambda v, _: {"version": v}):
                     self.assertEqual(scan.previous(args, number)["version"], want)
 
+    def test_import_is_stored_whole_or_in_parts(self) -> None:
+        for rows, what, want in (([(None, "fmt")], "fmt", True), ([("example.org/tools", "v2")], "example.org/tools/v2", True), ([("a", "b")], "a::b", True), ([(None, "vector")], "<vector>", False),
+                                 ([(None, "v2")], "example.org/tools/v2", False), ([("example.org/tools", "v2")], "v2", False), ([("strings", "")], "strings", True), ([], "fmt", False)):
+            self.assertEqual(index_checks.imported(rows, what), want, (rows, what))
+
+    def test_error_built_by_hand_is_found_in_the_source(self) -> None:
+        """Запасной ответ сериализатора не считается: готовый JSON превращается в строку всегда."""
+        fallback = 'fn ok(v: Value) -> String {\n    serde_json::to_string(&v).unwrap_or_else(|e| format!("{{\\"error\\":\\"json: {e}\\"}}"))\n}\n'
+        by_hand = 'fn bad(e: Error) -> String {\n    format!("{{\\"error\\":\\"read: {e}\\"}}")\n}\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "crates/a/src").mkdir(parents=True)
+            (Path(tmp) / "crates/a/src/lib.rs").write_text(fallback + by_hand, encoding="utf-8")
+            self.assertEqual([e["func"] for e in static_scan.scan(Path(tmp))["raw_errors"]], ["bad"])
+
     def test_taken_port_is_replaced(self) -> None:
         """Порт заняли между выбором и запуском serve: это не сбой сервера, нужен другой порт."""
         serve = ("import socket, sys, time\ntry:\n    s = socket.create_server(('127.0.0.1', int(sys.argv[1])))\n"
@@ -656,6 +763,7 @@ class Helpers(unittest.TestCase):
 
         def spawn(stand: Stand, args: list, log: str) -> subprocess.Popen:
             if args[0] == "daemon":
+                self.assertFalse((stand.home / "daemon.json").exists(), "файл прошлого запуска: serve взял бы из него старый порт")
                 (stand.home / "daemon.json").write_text("{}", encoding="utf-8")
             port = args[args.index("--port") + 1] if "--port" in args else "0"
             handle = (stand.ws / log).open("ab")
@@ -665,6 +773,8 @@ class Helpers(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, socket.create_server(("127.0.0.1", 0)) as other:
             taken, free = other.getsockname()[1], free_port()
             stand = Stand(Path(sys.executable), Path(tmp), [{"alias": "a", "path": Path(tmp), "language": "python"}])
+            stand.home.mkdir()
+            (stand.home / "daemon.json").write_text("{}", encoding="utf-8")
             with mock.patch.object(Stand, "_spawn", spawn), mock.patch("cimap.server.McpClient"), \
                     mock.patch("cimap.server.free_port", side_effect=[taken, free]), \
                     mock.patch.object(Stand, "states", lambda s: {"a": "ready"} if s.port == free else {}):

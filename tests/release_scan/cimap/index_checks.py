@@ -17,9 +17,10 @@ from . import dbdump
 from . import fixtures as f
 from . import hard as h
 from .checks import guard
-from .lab import Lab
+from .effects import BASE
+from .lab import Answer, Lab
 from .server import Down, Stand, run_cli, tail
-from .stands import FTS_BASE
+from .stands import FTS_BASE, settle
 
 
 def q(conn: sqlite3.Connection, sql: str, *args: Any) -> list[tuple]:
@@ -54,9 +55,9 @@ def run_static(lab: Lab, ws: Path) -> None:
 # ─────────────────────────── языки: функции, типы, вызовы, импорты ──────────
 
 def imported(rows: list[tuple], what: str) -> bool:
-    """Модуль записан целиком: сам, в скобках #include или парой «модуль + имя»."""
+    """Модуль записан целиком: сам, в скобках #include, парой «модуль + имя» или, как в Go, одним именем, когда пути перед ним нет."""
     forms = {what, f"<{what}>", f'"{what}"'}
-    return any(m in forms or (m and n and what in (f"{m}.{n}", f"{m}::{n}")) for m, n in rows)
+    return any(m in forms or (n and what in ((f"{m}.{n}", f"{m}::{n}", f"{m}/{n}") if m else (n,))) for m, n in rows)
 
 
 def languages(lab: Lab, repo: Path) -> None:
@@ -396,6 +397,37 @@ def incremental(lab: Lab, binary: Path, ws: Path, kind: str, wait: float = 30.0)
 
 
 # ─────────────────────────── аварии ─────────────────────────────────────────
+
+def damaged(lab: Lab, binary: Path, ws: Path) -> None:
+    """Файл базы одного репозитория оборван: пропало питание или кончилось место. Второй репозиторий обязан отвечать как прежде,
+    а этот - так же или с ошибкой."""
+    for kind in ("poly", "cfg"):
+        f.write_all(ws / kind, FILES[kind]())
+    st = Stand(binary, ws, [{"alias": k, "path": ws / k, "language": lang} for k, lang in (("poly", "python"), ("cfg", "bsl"))])
+
+    def ask() -> list[Answer]:
+        return [Answer(t, BASE[t], st.client.call(t, BASE[t])) for t in ("get_function", "search_text", "get_object_structure")]
+    try:
+        st.start()
+        settle(st)
+        was, failure = ask(), ""
+        st.stop()
+        db = ws / "poly/.code-index/index.db"
+        db.write_bytes(db.read_bytes()[:db.stat().st_size // 3])
+        for extra in ("index.db-wal", "index.db-shm"):  # из журнала база восстановилась бы, и ответ зависел бы от того, успел ли он опустеть
+            db.with_name(extra).unlink(missing_ok=True)
+        try:
+            st.start(15)
+        except Exception as exc:  # noqa: BLE001
+            failure = str(exc)[-900:] if st.alive() else ""  # не готов, но жив: ниже видно, что он отвечает
+        failure = failure or "\n".join(f"{b.tool}, {b.args['repo']}: {b.short(300)}" for a, b in zip(was, ask())
+                                       if a.norm() != b.norm() and not (b.args["repo"] == "poly" and b.error and b.kind != "transport"))
+    finally:
+        st.stop()
+    lab.add("crash.index", "Оборванная база одного репозитория не мешает остальным", not failure, area="index", sev="major", cause="damaged-index", table="files",
+            call={"code": "файл .code-index/index.db репозитория poly обрезан до трети, демон и serve запущены снова"},
+            expected="сервер запускается, cfg отвечает как прежде, poly - так же или с ошибкой", actual=failure)
+
 
 def crashes(lab: Lab, binary: Path, ws: Path) -> None:
     """Файлы с глубокой вложенностью: индексатор обязан их пережить. Отдельный процесс, стенд не страдает."""

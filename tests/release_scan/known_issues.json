@@ -43,5 +43,7 @@
   {"url": "https://github.com/Regsorm/code-index-mcp/issues/212", "title": "Разбор языков, п. 3: перечисления, записи и методы-стрелки", "checks": ["trap.java.class.PointJava", "trap.typescript.class.ColorTs", "trap.typescript.func.fieldTs"]},
   {"url": "https://github.com/Regsorm/code-index-mcp/issues/212", "title": "Разбор языков, п. 4: require в JavaScript", "checks": ["trap.javascript.import.fs"]},
   {"url": "https://github.com/Regsorm/code-index-mcp/issues/213", "title": "EDT, п. 1: путь и источник подписки", "checks": ["edt.get_event_subscriptions", "index.parity.event_subscriptions"]},
-  {"url": "https://github.com/Regsorm/code-index-mcp/issues/213", "title": "EDT, п. 2: синоним табличной части", "checks": ["edt.get_object_structure.*"]}
+  {"url": "https://github.com/Regsorm/code-index-mcp/issues/213", "title": "EDT, п. 2: синоним табличной части", "checks": ["edt.get_object_structure.*"]},
+  {"url": "https://github.com/Regsorm/code-index-mcp/issues/220", "title": "Подписи зависят от формата выгрузки, п. 1: табличная часть", "checks": ["edt.get_object_profile", "index.parity.metadata_objects"]},
+  {"url": "https://github.com/Regsorm/code-index-mcp/issues/231", "title": "Запуск serve: повреждённый индекс одной папки останавливает все, а несуществующая папка создаётся и становится ready", "checks": ["crash.index"]}
 ]

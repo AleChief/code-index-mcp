@@ -172,6 +172,7 @@ class Stand:
 
     def start(self, ready_timeout: float = 120.0) -> "Stand":
         self.write_config()
+        (self.home / "daemon.json").unlink(missing_ok=True)  # остаётся от прошлого запуска, а в нём старый порт
         daemon = self._spawn(["daemon", "run"], "daemon.log")
         self._wait(lambda: (self.home / "daemon.json").is_file(), daemon, ready_timeout, "daemon.log")
         attempts = 5

@@ -446,7 +446,8 @@ def scan(root: Path, live_tools: dict[str, list[str]] | None = None, prj: Projec
     for s in prj.sources:
         for f in (x for x in prj.funcs if x.src is s and not x.test):
             for pos, text in s.strings_in(f.body, f.end):
-                if RAW_ERROR.match(text.strip()) and re.search(r"format!\(\s*$", s.masked[max(0, pos - 40):pos - 1].rstrip('"') + ""):
+                if RAW_ERROR.match(text.strip()) and re.search(r"format!\(\s*$", s.masked[max(0, pos - 40):pos - 1].rstrip('"') + "") \
+                        and not re.search(r"to_string\([^()]*\)\s*\.unwrap_or_else\([^()]*format!\(\s*$", s.masked[max(0, pos - 90):pos - 1]):    # запасной ответ на случай, который для готового JSON не наступает
                     raw_errors.append({"file": s.rel, "line": s.line(pos), "func": f.name, "text": text[:90]})
     raw_funcs = {(e["file"], e["func"]) for e in raw_errors}
 

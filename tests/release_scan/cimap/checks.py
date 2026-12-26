@@ -10,9 +10,10 @@ from typing import Any
 
 from . import fixtures as f
 from . import hard as h
-from . import whole
+from . import stands, whole
 from .effects import ACCEPT, BASE, EFFECTS, PY, cut, dig, fpaths, n_lines
 from .lab import Answer, Lab
+from .server import Stand
 
 BOGUS = "нет_такого_значения_zz"
 GLOB_PARAMS = {"path_glob", "glob", "callee_path_glob"}
@@ -396,7 +397,7 @@ def cross(lab: Lab) -> None:
             sev="major", cause="cross-tools", call=a, expected=str(dig(b.rows, 0)), actual=str(db))
     a = lab.call("query_call_sites", {"repo": "cfg", "caller": "ОбновитьИтоги"})
     b = lab.call("query_call_sites", {"repo": "cfg", "callee": "РассчитатьСумму"})
-    lab.add("query_call_sites.callee.qualified", "Вызов через имя модуля находится по имени процедуры", any(r.get("caller") == "ОбновитьИтоги" for r in b.rows) or b.warns_about("Модуль."),
+    lab.add("query_call_sites.callee.qualified", "Вызов через имя модуля находится по имени процедуры", any(r.get("caller") == "ОбновитьИтоги" for r in b.rows) or b.warns_about("Модуль.", "РаботаСЗаказами."),
             tool="query_call_sites", param="callee", area="answer", sev="major", cause="qualified-callee", call=b,
             expected=f"вызов РаботаСЗаказами.РассчитатьСумму из ОбновитьИтоги (get_callers его показывает) или подсказка; по caller он есть: {a.names('callee')}", actual=b.short())
 
@@ -459,7 +460,7 @@ def known_traps(lab: Lab) -> None:
         for param, value in (("language", "java"), ("path_glob", "src/js/**")):
             t(f"{tool}.{param}.hint", f"Подсказка учитывает фильтр {param}", tool, {"repo": "poly", "query": word, param: value}, lambda a: not re.search("этих слов нет", a.text) or a.warns_about("фильтр", "language", "path_glob"),
               f"подсказка, что {word} есть, но отброшен фильтром {param}, или нейтральный текст", cause="hint-false", param=param)
-    t("read_file.line_start.beyond", "Строки за концом файла", "read_file", {"repo": "poly", "path": PY, "line_start": 999}, lambda a: a.error or a.warns_about("строк", "lines_total", "line_start"), "ошибка или подсказка: в файле меньше строк", "minor", param="line_start", cause="empty-range-silent")
+    t("read_file.line_start.beyond", "Строки за концом файла", "read_file", {"repo": "poly", "path": PY, "line_start": 999}, lambda a: a.error or a.warns_about("строк", "Строк", "lines_total", "line_start"), "ошибка или подсказка: в файле меньше строк", "minor", param="line_start", cause="empty-range-silent")
     t("read_file.line_end.reversed", "Конец диапазона раньше начала", "read_file", {"repo": "poly", "path": PY, "line_start": 9, "line_end": 2}, lambda a: a.error or a.warns_about("line_end", "line_start"), "ошибка, как у git_show_file", "minor", param="line_end", cause="empty-range-silent")
     t("git_log.path.bad", "Несуществующий путь", "git_log", {"repo": "git", "path": "nope.py"}, lambda a: a.error or a.warns_about("nope.py", "путь"), "ошибка, как у git_diff и git_show_file", "minor", param="path", cause="bad-value-silent")
     # кодировка
@@ -470,7 +471,36 @@ def known_traps(lab: Lab) -> None:
     t("grep_code.path_glob.dot", "Маска с ./ в начале", "grep_code", {"repo": "poly", "pattern": "beta_py", "path_glob": "./src/**"}, lambda a: n_lines(a) == 2 or a.warns_about("./"), "2 строки или подсказка", "minor", param="path_glob", cause="path-spelling")
 
 
+# ─────────────────────────── перезапуск ─────────────────────────────────────
+
+def restart(lab: Lab, stand: Stand) -> None:
+    """Опорный вызов каждого инструмента после перезапуска: ответ не должен зависеть от того, что накопилось в памяти."""
+    if stand.alive():
+        return
+    was = [lab.call(tool, args) for tool, args in BASE.items() if lab.has(tool) and not tool.startswith("git_")]  # эти каждый раз спрашивают git, а времени берут больше половины
+    stand.stop()
+    try:
+        stand.start()
+    except Exception as exc:  # noqa: BLE001 - только что работал на этих же базах
+        lab.fallen.append(f"перезапуск: {type(exc).__name__}: {exc}")
+        return
+    stands.settle(stand)
+    fresh = Lab(stand.client.url, [], [])
+    fresh.hung, fresh.dead = lab.hung, lab.dead
+    with ThreadPoolExecutor(8) as pool:
+        now = list(pool.map(lambda a: fresh.call(a.tool, a.args), was))
+    for a, b in zip(was, now):
+        lab.add(f"{a.tool}.restart", "После перезапуска ответ тот же", None if a.error else a.norm() == b.norm(), tool=a.tool, area="answer", sev="major", cause="restart-differs",
+                call=b, expected="тот же ответ, что до перезапуска", actual=b.error or "; ".join(leaf_diff(a.data, b.data, "", "ответе до", "ответе после")[:6]))
+    lab.fallen += [f"после перезапуска: {name}" for name in stand.alive()]
+
+
 # ─────────────────────────── форма всех ответов ─────────────────────────────
+
+LEAK = re.compile(r"\bpanicked\b|JoinError|called `\w+::\w+\(\)`|stack backtrace|\.rs:\d+:\d+")
+# Знак замены и русские буквы UTF-8, прочитанные как cp1251, latin-1 и cp866: три пары подряд, в обычном тексте таких нет
+GARBLED = re.compile("\ufffd|(?:[РС][\x80-\xbf\u0401-\u040f\u0451-\u045f\u0490\u0491\u2010-\u2122]){3}|(?:[ÐÑ][\x80-\xbf]){3}|(?:[╨╤].){3}")
+TOOL_NAME = re.compile(r"\b(?:find|get|git|grep|list|read|search|stat)_[a-z][a-z_]*")
 
 PATH_KEYS = ("path", "file_path", "file", "source_path", "content_file", "code_path")
 EMPTY_PATH_OK = ("get_stats", "health")
@@ -496,6 +526,9 @@ def lint(lab: Lab, ws: Path) -> None:
         if a.kind == "transport":
             bad.setdefault("transport", []).append((a, a.text))
             continue
+        for kind, rx in (("leak", LEAK), ("text", GARBLED)):
+            if (m := rx.search(a.text)) and (kind == "leak" or a.args.get("path") != h.CP1251_PATH):  # этот файл и должен быть нечитаемым
+                bad.setdefault(kind, []).append((a, a.text[max(0, m.start() - 60):m.end() + 100]))
         if a.kind == "text" and a.text.lstrip()[:1] in "{[" and a.text.strip():
             bad.setdefault("json", []).append((a, a.text[:300]))
         if a.error or a.kind != "json":
@@ -526,6 +559,8 @@ def lint(lab: Lab, ws: Path) -> None:
                     walk(v, f"{trail}[{i}]")
         walk(a.data, "")
     titles = {"transport": ("Сервер отвечает на каждый вызов", "ответ MCP", "crit", "no-reply"), "json": ("Ответ — корректный JSON", "JSON без ошибок разбора", "major", "error-not-json"),
+              "leak": ("В ответах нет внутренностей программы", "понятный текст без panic, стека и строк исходников", "major", "answer-leak"),
+              "text": ("Буквы в ответах целы", "ни знака замены, ни текста в чужой кодировке", "major", "garbled"),
               "path": ("Пути в ответах существуют", "каждый путь указывает на файл репозитория", "major", "answer-path"),
               "line": ("Номера строк в пределах файла", "строки в пределах файла", "major", "answer-line"),
               "line0": ("Нет строк с номером 0", "номер строки от 1 или поля нет вовсе, как в get_callers", "minor", "line-zero"),
@@ -548,12 +583,16 @@ def coverage(lab: Lab) -> None:
                         expected="строка в EFFECTS (cimap/effects.py)", actual="новый параметр: сканер его пока не проверяет")
     # В описании названы параметры, которых нет в схеме
     allp = {p for t in lab.schema for p in lab.params(t)} | {"names", "full_names", "paths"}
+    keys = {k for a in list(lab.calls.values()) for k in re.findall(r'"(\w+)":', a.text)} | {"search_param_conflict"}  # поле grep_*, когда передали и regex, и pattern
     for tool, t in lab.schema.items():
         texts = [("описание инструмента", t.get("description") or "")] + [(f"описание {k}", v.get("description") or "") for k, v in lab.params(tool).items()]
-        ghosts = []
+        ghosts, strays = [], []
         for where, text in texts:
             for w in re.findall(r"['`‘«]([a-z]+(?:_[a-z]+)*)['`’»]", text):
                 if w in ("names", "full_names", "paths") and w not in lab.params(tool) and w in allp:
                     ghosts.append(f"{where}: '{w}'")
+            strays += [f"{where}: {w}" for w in TOOL_NAME.findall(text) if w not in lab.schema and w not in allp | keys]
         lab.add(f"{tool}.doc.params", "Описание называет только существующие параметры", not ghosts, tool=tool, area="tool", sev="minor", cause="doc-ghost-param",
                 expected="все параметры из описания есть в схеме", actual="; ".join(ghosts))
+        lab.add(f"{tool}.doc.tools", "Описание называет только существующие инструменты", not strays, tool=tool, area="tool", sev="minor", cause="doc-ghost-tool",
+                expected="все инструменты из описания есть в tools/list", actual="; ".join(strays))

@@ -61,7 +61,7 @@ def scan(binary: Path, source: Path | None, version: str, keep: bool) -> dict:
         lab = Lab("", [], known())
         with ThreadPoolExecutor(6) as pool:
             jobs = [pool.submit(index_checks.incremental, lab, binary, ws / f"incr_{k}", k) for k in ("poly", "cfg", "edt")]
-            jobs.append(pool.submit(index_checks.crashes, lab, binary, ws / "crash"))
+            jobs += [pool.submit(index_checks.crashes, lab, binary, ws / "crash"), pool.submit(index_checks.damaged, lab, binary, ws / "damaged")]
             parsed = pool.submit(static_scan.Project, source) if source else None
             try:
                 with stand:
@@ -78,6 +78,7 @@ def scan(binary: Path, source: Path | None, version: str, keep: bool) -> dict:
                     dead = stand.alive()
                     lab.add("server.alive", "Сервер и демон пережили все вызовы", not dead, area="tool", sev="crit", cause="server-down", expected="оба процесса работают",
                             actual=f"упали: {dead}\n" + "\n".join(tail(ws / "stand" / f"{d}.log", 12) for d in dead))
+                    checks.guard(lab, lambda: checks.restart(lab, stand))
             except Exception as exc:  # noqa: BLE001 - сами проверки под guard, сюда доходит только запуск и ответ не той формы
                 lab.add("server.start", "Сервер запускается и индексирует эталонные репозитории", False, area="tool", sev="crit", cause="server-down", expected="все репозитории готовы", actual=f"{type(exc).__name__}: {exc}")
             static = {"tools": {}, "tables": {}, "raw_errors": [], "acceptance_missing": []}
@@ -89,7 +90,7 @@ def scan(binary: Path, source: Path | None, version: str, keep: bool) -> dict:
                 checks.guard(lab, sources, "source")
             for j in jobs:
                 checks.guard(lab, j.result)
-            lab.add("server.edits", "Сервер и демон пережили правку файлов", not lab.fallen, area="tool", sev="crit", cause="server-down", expected="оба процесса работают", actual="\n".join(lab.fallen))
+            lab.add("server.edits", "Сервер и демон пережили перезапуск и правку файлов", not lab.fallen, area="tool", sev="crit", cause="server-down", expected="оба процесса работают", actual="\n".join(lab.fallen))
         return report.build(lab, static, ws / "stand", version, line, time.monotonic() - started)
     finally:
         if keep:
@@ -110,15 +111,18 @@ def by_version(version: str, args: argparse.Namespace) -> dict:
     rep = scan(binary, source, version, args.keep)
     if report.cut(rep) and time.monotonic() - started < LIMIT / 4:  # сбой бывает разовым; зависшую версию второй раз не ждём
         rep = scan(binary, source, version, args.keep)
-    save(rep, None, args.out / version)
+    save(rep, None, args.out / version, not args.no_map)
     return rep
 
 
-def save(rep: dict, diff: dict | None, folder: Path) -> list[Path]:
+def save(rep: dict, diff: dict | None, folder: Path, page: bool = True) -> list[Path]:
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "report.json").write_text(json.dumps(rep, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     (folder / "summary.txt").write_text(report.summary(rep, diff) + "\n", encoding="utf-8")
-    report.html(rep, diff, folder / "map.html")
+    if page:
+        report.html(rep, diff, folder / "map.html")
+    else:
+        (folder / "map.html").unlink(missing_ok=True)  # карта прошлого прогона не подходит к новому отчёту
     return report.drafts(rep, diff, folder / "new_issues")
 
 
@@ -169,6 +173,7 @@ def main() -> int:
     ap.add_argument("--baseline", metavar="X.Y.Z|report.json|no", help="с чем сравнить; по умолчанию прошлый выпуск, no — не сравнивать")
     ap.add_argument("--out", type=Path, default=HERE / "results", help="папка отчётов")
     ap.add_argument("--cache", type=Path, default=HERE / "cache", help="папка скачанных выпусков")
+    ap.add_argument("--no-map", action="store_true", help="не делать карту: останутся отчёт, сводка и код возврата")
     ap.add_argument("--fresh", action="store_true", help="прогнать прошлую версию заново, даже если её отчёт уже есть")
     ap.add_argument("--keep", action="store_true", help="не удалять временный стенд")
     args = ap.parse_args()
@@ -219,10 +224,10 @@ def main() -> int:
     if base and report.cut(base):
         gaps.append(f"Отчёт прошлой версии {base['version']} неполный, сравнению с ним верить нельзя. Не прошло: {'; '.join(report.cut(base))}")
     rep["gaps"] = gaps
-    new = save(rep, diff, args.out / version)
+    new = save(rep, diff, args.out / version, not args.no_map)
     print()
     print(report.summary(rep, diff))
-    print(f"\nКарта: {args.out / version / 'map.html'}")
+    print("" if args.no_map else f"\nКарта: {args.out / version / 'map.html'}")
     if new:
         print(f"Черновики issue по новым причинам ({len(new)}): {args.out / version / 'new_issues'}")
     return 2 if down else 1 if broken else 3 if gaps else 0
