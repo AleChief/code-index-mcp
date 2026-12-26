@@ -4530,7 +4530,7 @@ pub async fn grep_code(
 ) -> String {
     bail_if_text_not_ready!(entry);
     let storage = acquire_storage!(entry, path_glob.as_deref());
-    let want = limit.unwrap_or(GREP_CODE_DEFAULT_LIMIT);
+    let want = limit.map_or(GREP_CODE_DEFAULT_LIMIT, |_| GREP_CODE_DEFAULT_LIMIT);
     match storage.grep_code_filtered_budgeted(
         &regex,
         path_glob.as_deref(),
