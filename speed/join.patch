@@ -1,0 +1,135 @@
+From 8f2304f9a6eeba5aa1d5cbb8203395965a99e9ce Mon Sep 17 00:00:00 2001
+From: AleChief <341466631+AleChief@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 17:15:20 +0000
+Subject: [PATCH] =?UTF-8?q?perf(storage):=20grep=5Fbody=20=D0=B2=D1=81?=
+ =?UTF-8?q?=D1=82=D0=B0=D1=91=D1=82=20=D0=BD=D0=B0=20limit=20=D0=B8=20?=
+ =?UTF-8?q?=D0=B1=D0=B5=D0=B7=20=D1=81=D1=82=D0=B0=D1=82=D0=B8=D1=81=D1=82?=
+ =?UTF-8?q?=D0=B8=D0=BA=D0=B8=20=D0=B1=D0=B0=D0=B7=D1=8B?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ crates/code-index-core/src/storage/mod.rs | 71 +++++++++++++++++++----
+ 1 file changed, 61 insertions(+), 10 deletions(-)
+
+diff --git a/crates/code-index-core/src/storage/mod.rs b/crates/code-index-core/src/storage/mod.rs
+index 2dd88e6..2edc2dd 100644
+--- a/crates/code-index-core/src/storage/mod.rs
++++ b/crates/code-index-core/src/storage/mod.rs
+@@ -3078,16 +3078,19 @@ impl Storage {
+             _ => anyhow::bail!("Необходимо указать pattern или regex"),
+         };
+ 
++        // `CROSS JOIN` закрепляет порядок «файлы, потом тела»: по индексу путей выдача
++        // уже упорядочена, и поиск встаёт на `limit`. Без статистики `ANALYZE`, а её
++        // собирает только надстройка 1С, планировщик начинал с тел и проверял их все.
+         let sql = match language {
+             Some(_) => format!(
+                 "SELECT fi.path, fn.name, 'function' as kind, fn.line_start, fn.line_end, fn.body
+-                 FROM functions fn
+-                 JOIN files fi ON fi.id = fn.file_id
++                 FROM files fi
++                 CROSS JOIN functions fn ON fn.file_id = fi.id
+                  WHERE fn.{cond} AND fi.language = ?2
+                  UNION ALL
+                  SELECT fi.path, c.name, 'class' as kind, c.line_start, c.line_end, c.body
+-                 FROM classes c
+-                 JOIN files fi ON fi.id = c.file_id
++                 FROM files fi
++                 CROSS JOIN classes c ON c.file_id = fi.id
+                  WHERE c.{cond} AND fi.language = ?2
+                  ORDER BY 1, 4, 3, 2, 5
+                  LIMIT ?3",
+@@ -3095,13 +3098,13 @@ impl Storage {
+             ),
+             None => format!(
+                 "SELECT fi.path, fn.name, 'function' as kind, fn.line_start, fn.line_end, fn.body
+-                 FROM functions fn
+-                 JOIN files fi ON fi.id = fn.file_id
++                 FROM files fi
++                 CROSS JOIN functions fn ON fn.file_id = fi.id
+                  WHERE fn.{cond}
+                  UNION ALL
+                  SELECT fi.path, c.name, 'class' as kind, c.line_start, c.line_end, c.body
+-                 FROM classes c
+-                 JOIN files fi ON fi.id = c.file_id
++                 FROM files fi
++                 CROSS JOIN classes c ON c.file_id = fi.id
+                  WHERE c.{cond}
+                  ORDER BY 1, 4, 3, 2, 5
+                  LIMIT ?2",
+@@ -5121,13 +5124,14 @@ impl Storage {
+         full_params.push(Box::new(fetch_limit));
+         full_params.push(Box::new(sql_int(offset)));
+ 
++        // Порядок соединения закреплён, см. [`Self::grep_body`].
+         let sql = format!(
+             "SELECT fi.path, fn.name, 'function' as kind, fn.line_start, fn.line_end, fn.body
+-             FROM functions fn JOIN files fi ON fi.id = fn.file_id
++             FROM files fi CROSS JOIN functions fn ON fn.file_id = fi.id
+              WHERE fn.{cond}{extra}
+              UNION ALL
+              SELECT fi.path, c.name, 'class' as kind, c.line_start, c.line_end, c.body
+-             FROM classes c JOIN files fi ON fi.id = c.file_id
++             FROM files fi CROSS JOIN classes c ON c.file_id = fi.id
+              WHERE c.{cond}{extra}
+              ORDER BY 1, 4, 3, 2, 5
+              LIMIT ? OFFSET ?",
+@@ -10404,6 +10408,53 @@ mod tests {
+         assert_eq!(m.len(), 1, "звёздочка в подстроке — обычный символ");
+     }
+ 
++    /// Без статистики `ANALYZE` поиск всё равно встаёт на `limit`, а не проверяет
++    /// все тела: считаем вызовы отсева.
++    #[test]
++    fn test_grep_body_stops_at_limit_without_statistics() {
++        use rusqlite::functions::FunctionFlags;
++        use std::sync::atomic::{AtomicUsize, Ordering};
++
++        let storage = Storage::open_in_memory().unwrap();
++        for i in 0..200 {
++            let id = storage
++                .upsert_file(&make_file(&format!("src/f{i:03}.py")))
++                .unwrap();
++            let mut f = make_function(id, "work");
++            f.body = "return 1".to_string();
++            storage.insert_functions(&[f]).unwrap();
++        }
++        let calls = std::sync::Arc::new(AtomicUsize::new(0));
++        let seen = calls.clone();
++        storage
++            .conn
++            .create_scalar_function("regexp", 2, FunctionFlags::SQLITE_UTF8, move |ctx| {
++                seen.fetch_add(1, Ordering::Relaxed);
++                Ok(ctx.get::<String>(1)?.contains("return"))
++            })
++            .unwrap();
++
++        let found = storage.grep_body(None, Some("return"), None, 5).unwrap();
++        assert_eq!(found.len(), 5);
++        assert_eq!(found[0].file_path, "src/f000.py");
++        assert!(calls.swap(0, Ordering::Relaxed) < 20);
++
++        let (found, truncated) = storage
++            .grep_body_with_options(GrepBodyOptions {
++                pattern: None,
++                regex_pattern: Some("return"),
++                language: None,
++                path_glob: None,
++                limit: 5,
++                offset: 0,
++                context_lines: 0,
++                max_total_bytes: 1 << 20,
++            })
++            .unwrap();
++        assert_eq!((found.len(), truncated), (5, true));
++        assert!(calls.load(Ordering::Relaxed) < 20);
++    }
++
+     #[test]
+     fn test_grep_text_with_context() {
+         let storage = Storage::open_in_memory().unwrap();
+-- 
+2.43.0
+

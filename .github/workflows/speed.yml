@@ -1,0 +1,139 @@
+name: Speed check
+
+on:
+  push:
+    branches: ['ci/speed-1228']
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  build:
+    name: Build ${{ matrix.variant }} (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        variant: [base, simd, join, both]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.94.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: speed-${{ matrix.variant }}
+      - name: Apply the change
+        run: |
+          git config core.autocrlf false
+          git rm -q --cached -r . && git reset -q --hard
+          case ${{ matrix.variant }} in
+            simd|join) git apply speed/${{ matrix.variant }}.patch ;;
+            both) git apply speed/simd.patch && git apply speed/join.patch ;;
+          esac
+          git diff --stat
+      - name: Build
+        run: |
+          set -e
+          cargo build --release -p bsl-indexer --features enrichment
+          cargo build --release -p code-index-core --example speed
+          mkdir out; x=${{ runner.os == 'Windows' && '.exe' || '' }}
+          cp target/release/bsl-indexer$x target/release/examples/speed$x out/
+          if [ ${{ matrix.variant }} = base ]; then cargo build --release -p code-index; cp target/release/code-index$x out/; fi
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.variant }}-${{ runner.os }}
+          path: out
+          retention-days: 2
+
+  measure:
+    name: Measure (${{ matrix.os }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*-${{ runner.os }}'
+          path: got
+      - name: Open data
+        run: |
+          set -e
+          for v in base simd join both; do mkdir -p bins/$v; cp got/$v-${{ runner.os }}/* bins/$v/; done
+          mkdir data
+          git -c core.autocrlf=false -c core.longpaths=true clone -q --depth 1 https://github.com/1c-syntax/ssl_3_1 data/bsp
+          git -c core.autocrlf=false clone -q --depth 1 --branch 1.90.0 --filter=blob:none --sparse https://github.com/rust-lang/rust data/rust
+          git -C data/rust -c core.autocrlf=false sparse-checkout set compiler library
+          git -C data/bsp log -1 --format=%h; du -sh data/bsp data/rust
+      - name: Measure
+        run: python speed/run.py bins data
+
+  tests:
+    name: Tests, both changes (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.94.1
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest@0.9.145,cargo-deny@0.20.2
+      - name: Apply both changes
+        run: |
+          git config core.autocrlf false
+          git rm -q --cached -r . && git reset -q --hard
+          git apply speed/simd.patch && git apply speed/join.patch
+          rm -r crates/code-index-core/examples
+      - name: Format, Clippy, licenses
+        if: runner.os == 'Linux'
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --all-targets --all-features -- -D warnings
+          cargo deny check
+      - name: All tests
+        run: cargo nextest run --workspace --all-features
+      - name: The new test fails on the old query
+        if: runner.os == 'Linux'
+        run: |
+          set -e
+          f=crates/code-index-core/src/storage/mod.rs
+          cp $f before.rs
+          sed -i -E 's/files fi *CROSS JOIN functions fn ON fn.file_id = fi.id/functions fn JOIN files fi ON fi.id = fn.file_id/' $f
+          python3 - "$f" <<'E'
+          import re, sys
+          p = sys.argv[1]; t = open(p, encoding="utf-8").read()
+          t, n = re.subn(r"FROM files fi\s+CROSS JOIN functions fn ON fn\.file_id = fi\.id", "FROM functions fn JOIN files fi ON fi.id = fn.file_id", t)
+          open(p, "w", encoding="utf-8").write(t); print("replaced", n)
+          E
+          if cmp -s $f before.rs; then echo "nothing replaced"; exit 1; fi
+          code=0; cargo test -p code-index-core --lib stops_at_limit_without_statistics > red.txt 2>&1 || code=$?
+          grep -E 'panicked|assertion|test result|error' red.txt | head -8
+          [ $code -ne 0 ] && grep -q 'stops_at_limit_without_statistics ... FAILED' red.txt
