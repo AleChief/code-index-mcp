@@ -1,0 +1,75 @@
+name: Release series
+
+# Runs the scanner of each project on its releases, one report per version.
+on:
+  push:
+    branches: ['ci/series-1228']
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: ${{ matrix.project }} ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { project: code-index-mcp, part: a, repo: AleChief/code-index-mcp, ref: feat/release-scan, versions: '1.18.0 1.19.0 1.19.1 1.19.2 1.19.3 1.19.4 1.19.5 1.19.6' }
+          - { project: code-index-mcp, part: b, repo: AleChief/code-index-mcp, ref: feat/release-scan, versions: '1.19.7 1.19.8 1.19.9 1.19.10 1.19.11 1.19.12 1.19.13 1.19.14' }
+          - { project: code-index-mcp, part: c, repo: AleChief/code-index-mcp, ref: feat/release-scan, versions: '1.19.15 1.19.16 1.20.0 1.20.1 1.20.2 1.20.3 1.20.4 1.20.5' }
+          - { project: code-index-mcp, part: d, repo: AleChief/code-index-mcp, ref: feat/release-scan, versions: '1.20.6 1.21.0 1.21.1 1.21.2 1.22.0 1.23.0 1.24.0 1.24.1' }
+          - { project: code-index-mcp, part: e, repo: AleChief/code-index-mcp, ref: feat/release-scan, versions: '1.25.0 1.25.1 1.26.0 1.27.0 1.28.0 1.29.0' }
+          - { project: code-index-mcp, part: repeat, repo: AleChief/code-index-mcp, ref: feat/release-scan, versions: '1.29.0 1.28.0 1.27.0 1.26.0 1.20.0 1.18.0' }
+          - { project: mcp-1c, part: a, repo: feenlace/mcp-1c, ref: e766b4c, versions: '1.24.7 1.25.0 1.25.1 1.30.1 main' }
+          - { project: mcp-1c, part: repeat, repo: feenlace/mcp-1c, ref: e766b4c, versions: 'main 1.30.1 1.25.1 1.25.0 1.24.7' }
+          - { project: bsl-analyzer, part: a, repo: itrous/bsl-analyzer, ref: develop, versions: '0.4.7 0.4.8 0.4.9' }
+          - { project: bsl-analyzer, part: b, repo: itrous/bsl-analyzer, ref: develop, versions: '0.4.10 0.4.11' }
+          - { project: bsl-analyzer, part: repeat, repo: itrous/bsl-analyzer, ref: develop, versions: '0.4.11 0.4.10 0.4.7' }
+          - { project: unica, part: a, repo: AleChief/unica, ref: feat/release-scan, versions: '0.16.0 0.17.0' }
+          - { project: unica, part: b, repo: AleChief/unica, ref: feat/release-scan, versions: '0.18.0' }
+          - { project: unica, part: repeat, repo: AleChief/unica, ref: feat/release-scan, versions: '0.18.0 0.16.0' }
+          - { project: rlm-tools-bsl, part: a, repo: AleChief/rlm-tools-bsl, ref: ci/release-scan, versions: '1.52.0 1.53.0' }
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: pack
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ matrix.repo }}
+          ref: ${{ matrix.ref }}
+          path: scanner
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-go@v5
+        if: matrix.project == 'mcp-1c'
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Scan
+        working-directory: scanner
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          VERSIONS: ${{ matrix.versions }}
+          PROJECT: ${{ matrix.project }}
+        run: |
+          git log -1 --format='scanner %H %cI'
+          for v in $VERSIONS; do
+            out="$RUNNER_TEMP/out/$v"
+            if [ "$v" = main ]; then
+              go build -o build/mcp-1c-linux-amd64 ./cmd/mcp-1c/
+              what=(--binary build/mcp-1c-linux-amd64 --source .)
+            else
+              what=(--release "$v")
+            fi
+            echo "::group::$PROJECT $v"
+            code=0
+            timeout 1500 python tests/release_scan/scan.py "${what[@]}" --baseline no --out "$out" > "$RUNNER_TEMP/log.txt" 2>&1 || code=$?
+            tail -n 25 "$RUNNER_TEMP/log.txt"
+            echo "::endgroup::"
+            echo "CODE $PROJECT $v $code"
+            python ../pack/pack.py "$PROJECT" "$v" "$out"
+          done
